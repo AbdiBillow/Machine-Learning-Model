@@ -1,366 +1,504 @@
-import hashlib
-import io
-import warnings
+"""
+Somalia Food Price Prediction
+Thesis: Food Price Prediction Using Machine Learning in Somalia (SIMAD University, 2026)
 
-import joblib
+Predicts retail prices (USD) from the WFP Somalia price file with Linear Regression,
+Random Forest, XGBoost and SVR, separately for each unit (KG, L, Head).
+
+Usage:
+    python food_price_prediction.py path/to/wfp_food_prices_som.csv
+Charts and result tables are saved in the current folder.
+Set QUICK_TEST=1 in the environment for a fast trial run.
+"""
+
+# ======================================================================
+# Step 1a — Load the tools
+# ======================================================================
+import os, sys, json, joblib, warnings
 import numpy as np
 import pandas as pd
-import streamlit as st
+import matplotlib
+matplotlib.use('Agg')            # draw charts to files (no window needed)
+import matplotlib.pyplot as plt
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import RandomizedSearchCV, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVR
 from xgboost import XGBRegressor
 
-warnings.filterwarnings("ignore")
-
-st.set_page_config(
-    page_title="Somalia Food Price Predictor",
-    page_icon="📈",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
-
-REQUIRED_COLUMNS = {
-    "Admin 1", "Admin 2", "Market Name", "Commodity", "Price Date",
-    "Price", "Unit", "Currency", "Data Type",
-}
-FEATURES = ["Admin 2", "Market Name", "Commodity", "Month", "Year", "Currency", "Unit"]
-CATEGORICAL = ["Admin 2", "Market Name", "Commodity", "Currency", "Unit"]
-UNIT_LABELS = {"KG": "kg", "L": "litre", "Head": "head"}
-NUMERIC = ["Month", "Year"]
-
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-:root{--ink:#17213a;--muted:#68738a;--line:#dfe5ee;--bg:#f4f7fb;--blue:#1967d2;--green:#137a5b;}
-html,body,[class*="css"]{font-family:'Inter',sans-serif}.stApp{background:var(--bg)}
-[data-testid="stHeader"]{background:rgba(244,247,251,.88);backdrop-filter:blur(10px)}
-.block-container{max-width:1180px;padding-top:1.4rem;padding-bottom:4rem}
-.brand{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 17px;margin-bottom:26px;box-shadow:0 6px 22px rgba(24,39,75,.04)}
-.brand-mark{width:42px;height:42px;border-radius:12px;background:#195bc2;color:#fff;display:grid;place-items:center;font-size:21px}.brand b{font-size:17px;color:var(--ink)}.brand small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
-.hero{display:flex;justify-content:space-between;align-items:end;gap:24px;margin:0 0 24px}.eyebrow{font-size:12px;letter-spacing:.14em;font-weight:800;color:var(--blue)}.hero h1{font-size:38px;line-height:1.12;letter-spacing:-.035em;color:var(--ink);margin:7px 0 10px}.hero p{color:var(--muted);font-size:16px;line-height:1.6;max-width:700px;margin:0}.rate-card{background:#eaf2ff;border:1px solid #cfe0fa;padding:15px 18px;border-radius:14px;min-width:235px}.rate-card span,.rate-card small{color:#5d6b82;font-size:12px}.rate-card b{display:block;color:var(--ink);font-size:15px;margin:3px 0}
-.steps{display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 22px;margin-bottom:20px}.step{display:flex;align-items:center;gap:9px;color:#8b94a6;font-weight:700;font-size:14px}.step i{font-style:normal;width:26px;height:26px;border-radius:50%;background:#edf0f5;display:grid;place-items:center;font-size:12px}.step.on{color:var(--green)}.step.on i{background:#ddf5ec}
-[data-testid="stVerticalBlockBorderWrapper"]{background:#fff;border-color:var(--line)!important;border-radius:16px!important;box-shadow:0 8px 24px rgba(24,39,75,.035)}
-.section-head{display:flex;align-items:center;gap:11px;margin-bottom:12px}.section-icon{width:40px;height:40px;border-radius:11px;background:#eaf2ff;color:var(--blue);display:grid;place-items:center;font-size:19px}.section-head h2{font-size:17px;color:var(--ink);margin:0}.section-head p{font-size:13px;color:var(--muted);margin:3px 0 0}
-.success-note{display:flex;gap:9px;background:#f0faf6;border:1px solid #cfeadd;color:var(--green);padding:11px 12px;border-radius:10px;font-size:13px;margin:10px 0}.success-note b{display:block}.success-note span{display:block;color:#5c786e;font-size:12px;margin-top:2px}
-.best-note{background:#eef5ff;border:1px solid #d4e4fa;border-radius:10px;padding:12px;color:#24466f;font-size:13px;margin-top:10px}.best-note b{color:#1967d2}.best-note span{color:#5e7188}
-.result{background:linear-gradient(105deg,#102b53,#184d79);color:#fff;border-radius:14px;padding:22px 24px;margin-top:16px}.result small{font-size:11px;letter-spacing:.12em;color:#b9d2eb;font-weight:800}.result strong{display:block;font-size:34px;margin:4px 0}.result strong span{font-size:14px;color:#c5d8e9}.result p{color:#c5d8e9;margin:0;font-size:13px}
-.disclaimer{font-size:12px;color:#798398;line-height:1.55;margin-top:14px}
-div.stButton>button{border-radius:10px;font-weight:700;min-height:43px}div.stButton>button[kind="primary"]{background:#1967d2;border-color:#1967d2}.stDownloadButton>button{border-radius:10px;font-weight:700}
-[data-testid="stFileUploaderDropzone"]{background:#f9fbfe;border:1.5px dashed #b8c4d6;border-radius:13px}.stDataFrame{border:1px solid #e3e8f0;border-radius:10px;overflow:hidden}
-@media(max-width:800px){.hero{display:block}.rate-card{display:none}.steps{padding:12px}.step{font-size:12px}.hero h1{font-size:30px}.block-container{padding-left:1rem;padding-right:1rem}}
-</style>
-""", unsafe_allow_html=True)
+warnings.filterwarnings('ignore')
+plt.rcParams.update({'figure.dpi': 110, 'axes.spines.top': False, 'axes.spines.right': False})
 
 
-def section_header(icon, title, subtitle):
-    st.markdown(
-        f'<div class="section-head"><span class="section-icon">{icon}</span>'
-        f'<div><h2>{title}</h2><p>{subtitle}</p></div></div>',
-        unsafe_allow_html=True,
-    )
+# ======================================================================
+# Step 1b — Settings (change these values to change how the script behaves)
+# ======================================================================
+QUICK_TEST   = os.environ.get('QUICK_TEST') == '1'   # 1 = very short run to check everything works
+START_DATE   = '1995-01-15'   # first date used (start of the WFP file)
+TEST_START   = '2025-01-01'   # months from here on are the unseen test period
+UNITS        = ['KG', 'L', 'Head']
+CV_FOLDS     = 4              # number of cross-validation rounds
+CV_MONTHS    = 6              # months in each validation block
+SEARCH_TRIES = {'Random Forest': 6, 'XGBoost': 8, 'SVR': 4}   # settings tried per model
+
+if QUICK_TEST:
+    SEARCH_TRIES = {'Random Forest': 2, 'XGBoost': 2, 'SVR': 2}
+    CV_FOLDS = 3
+
+# The input columns (features) and the value we predict (target)
+FEATURES = ['Admin 2', 'Market Name', 'Commodity', 'Month', 'Year', 'Currency', 'Unit']
+TEXT_FEATURES = ['Admin 2', 'Market Name', 'Commodity', 'Currency', 'Unit']
+NUMBER_FEATURES = ['Month', 'Year']
+TARGET = 'Price_USD'
 
 
-def success_note(title, detail):
-    st.markdown(
-        f'<div class="success-note">✓<div><b>{title}</b><span>{detail}</span></div></div>',
-        unsafe_allow_html=True,
-    )
+# ======================================================================
+# Step 2 — Load the data (only the columns we use; all others are dropped)
+# ======================================================================
+csv_name = sys.argv[1] if len(sys.argv) > 1 else 'wfp_food_prices_som.csv'
+columns_we_use = {'date': 'Date', 'admin2': 'Admin 2', 'market': 'Market Name', 'commodity': 'Commodity',
+                  'unit': 'Unit', 'currency': 'Currency', 'price': 'Price', 'priceflag': 'Flag'}
+raw = pd.read_csv(csv_name, usecols=list(columns_we_use)).rename(columns=columns_we_use)
+raw = raw[~raw['Date'].astype(str).str.startswith('#')]     # remove the tag row some downloads contain
+print('Rows in file:', len(raw))
 
 
-def one_hot_encoder():
-    try:
-        return OneHotEncoder(handle_unknown="ignore", sparse_output=True)
-    except TypeError:
-        return OneHotEncoder(handle_unknown="ignore", sparse=True)
+# ======================================================================
+# Step 3 — Clean the data
+# Remove duplicates, forecast rows, missing or zero prices; keep only KG, litre or head.
+# Exchange-rate rows are set aside for Step 4.
+# ======================================================================
+data = raw.drop_duplicates().copy()
+data['Date'] = pd.to_datetime(data['Date'], errors='coerce')
+data['Price'] = pd.to_numeric(data['Price'], errors='coerce')
+for col in ['Admin 2', 'Market Name', 'Commodity', 'Unit', 'Currency', 'Flag']:
+    data[col] = data[col].astype(str).str.strip()
+
+data = data[~data['Flag'].str.contains('forecast', case=False)]     # keep real observations only
+data = data.drop(columns='Flag')
+
+is_rate = data['Commodity'].str.lower() == 'exchange rate'
+rate_rows = data[is_rate]                 # exchange-rate records (used in Step 4)
+prices = data[~is_rate].copy()            # food, fuel and livestock prices
+
+prices['Unit'] = prices['Unit'].str.upper().replace({'HEAD': 'Head'})
+prices = prices[prices['Unit'].isin(UNITS) & prices['Currency'].isin(['SOS', 'SLS', 'USD'])]
+prices = prices.dropna(subset=['Date', 'Price', 'Admin 2', 'Market Name', 'Commodity'])   # drop rows with missing key fields
+prices = prices[(prices['Price'] > 0) & (prices['Date'] >= START_DATE)]
+
+prices['Month'] = prices['Date'].dt.month
+prices['Year'] = prices['Date'].dt.year
+prices['YM'] = prices['Date'].dt.to_period('M')       # year-month label, e.g. 2024-05
+print('Price rows kept:', len(prices), '| from', prices['Date'].min().date(), 'to', prices['Date'].max().date())
+print(prices.groupby('Unit').size())
 
 
-def clean_data(raw, sos_rate, sls_rate):
-    data = raw.copy()
-    data.columns = data.columns.str.strip()
-    missing = REQUIRED_COLUMNS.difference(data.columns)
-    if missing:
-        raise ValueError("Missing required columns: " + ", ".join(sorted(missing)))
+# ======================================================================
+# Step 4 — Convert prices to US dollars
+# Divide each local price by the exchange rate of the same month.
+#  - The monthly rate is the median of that month's exchange-rate records.
+#  - A rate more than 20% away from its neighbouring months is treated as a mistake and removed.
+#  - Months without a valid rate are filled with the mean rate (mean of valid training months).
+# ======================================================================
+all_months = pd.period_range(prices['YM'].min(), prices['YM'].max(), freq='M')
+last_training_month = pd.Period(TEST_START, 'M') - 1
+rate_tables = {}          # the final monthly rate for each currency
+month_was_filled = {}     # True where the mean had to be used
 
-    for column in data.select_dtypes(include="object").columns:
-        data[column] = data[column].astype("string").str.strip()
-        data[column] = data[column].replace({"": pd.NA, "nan": pd.NA, "None": pd.NA})
+for currency in ['SOS', 'SLS']:
+    rows = rate_rows[rate_rows['Currency'] == currency]
+    monthly = rows.groupby(rows['Date'].dt.to_period('M'))['Price'].median().reindex(all_months)
+    neighbours = monthly.rolling(5, center=True, min_periods=3).median()
+    monthly[(monthly / neighbours - 1).abs() > 0.20] = np.nan      # remove odd rates
+    mean_rate = monthly[:last_training_month].mean()               # mean of valid training months
+    month_was_filled[currency] = monthly.isna()
+    rate_tables[currency] = monthly.fillna(mean_rate)
+    print(f'{currency}: mean rate {mean_rate:,.0f} per USD; {monthly.isna().sum()} of {len(monthly)} months filled')
 
-    data["Price Date"] = pd.to_datetime(data["Price Date"], dayfirst=True, errors="coerce")
-    data["Price"] = pd.to_numeric(data["Price"], errors="coerce")
-    data = data.drop_duplicates()
-    data["Unit"] = data["Unit"].astype("string").str.strip().str.upper().map(
-        {"KG": "KG", "L": "L", "HEAD": "Head"}
-    )
-    data = data[data["Unit"].isin(UNIT_LABELS)]
-    data = data[~data["Commodity"].str.casefold().eq("exchange rate").fillna(False)]
-    data = data[data["Data Type"].str.casefold().eq("aggregated")]
-    data = data.dropna(subset=["Admin 2", "Market Name", "Commodity", "Price Date", "Price", "Currency"])
-    data = data[data["Price"] > 0]
-
-    rates = {"SOS": float(sos_rate), "SLS": float(sls_rate), "USD": 1.0}
-    data["USD Rate"] = data["Currency"].str.upper().map(rates)
-    data = data.dropna(subset=["USD Rate"])
-    data["Price_USD"] = data["Price"] / data["USD Rate"]
-    data["Month"] = data["Price Date"].dt.month.astype(int)
-    data["Year"] = data["Price Date"].dt.year.astype(int)
-
-    bounds = data.groupby(["Commodity", "Unit"])["Price_USD"].quantile([0.01, 0.99]).unstack()
-    bounds.columns = ["lower", "upper"]
-    data = data.join(bounds, on=["Commodity", "Unit"])
-    group_size = data.groupby(["Commodity", "Unit"])["Commodity"].transform("size")
-    keep = (group_size < 10) | data["Price_USD"].between(data["lower"], data["upper"])
-    data = data.loc[keep].drop(columns=["lower", "upper"]).reset_index(drop=True)
-    if len(data) < 50:
-        raise ValueError("Fewer than 50 usable historical commodity-price observations remain after cleaning.")
-    return data
+prices['USD Rate'] = 1.0                       # USD prices need no conversion
+for currency in ['SOS', 'SLS']:
+    rows_of_currency = prices['Currency'] == currency
+    prices.loc[rows_of_currency, 'USD Rate'] = prices.loc[rows_of_currency, 'YM'].map(rate_tables[currency]).values
+prices[TARGET] = prices['Price'] / prices['USD Rate']
+print('Missing USD prices:', prices[TARGET].isna().sum())
 
 
-def build_preprocessor():
-    categorical = Pipeline([
-        ("imputer", SimpleImputer(strategy="most_frequent")),
-        ("onehot", one_hot_encoder()),
-    ])
-    numeric = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-    ])
-    return ColumnTransformer([
-        ("categorical", categorical, CATEGORICAL),
-        ("numeric", numeric, NUMERIC),
-    ])
+# ======================================================================
+# Step 5 — Look at the data (visualisation). Each chart is saved as a picture file.
+# ======================================================================
+
+# Chart 1 — How much data do we have? Records per year for each unit.
+counts = prices.groupby(['Year', 'Unit']).size().unstack(fill_value=0)[UNITS]
+counts.plot(kind='bar', stacked=True, figsize=(11, 3.8), color=['#1f77b4', '#ff7f0e', '#2ca02c'], width=0.85)
+plt.title('Price records per year'); plt.xlabel('Year'); plt.ylabel('Number of records'); plt.legend(title='Unit')
+plt.tight_layout(); plt.savefig('fig1_records_per_year.png'); plt.close()
+
+# Chart 2 — Exchange rates. Dots = recorded months; crosses = months filled with the mean.
+fig, axes = plt.subplots(1, 2, figsize=(11, 3.6))
+for ax, currency in zip(axes, ['SOS', 'SLS']):
+    rate = rate_tables[currency]; filled = month_was_filled[currency]
+    x = rate.index.to_timestamp()
+    ax.scatter(x[~filled], rate[~filled], s=8, label='Recorded')
+    ax.scatter(x[filled], rate[filled], s=14, marker='x', color='red', label='Filled with mean')
+    ax.set_title(f'{currency} per US dollar'); ax.legend(); ax.set_ylabel('Rate')
+plt.tight_layout(); plt.savefig('fig2_exchange_rates.png'); plt.close()
+
+# Chart 3 — Price trends. Average yearly price (USD per kg) of the five most-recorded kilogram items.
+kg = prices[prices['Unit'] == 'KG']
+top5 = kg['Commodity'].value_counts().head(5).index
+trend = kg[kg['Commodity'].isin(top5)].groupby(['Year', 'Commodity'])[TARGET].mean().unstack()
+trend.plot(figsize=(11, 3.8), marker='o', markersize=3)
+plt.title('Average price per kg, top 5 items'); plt.ylabel('USD per kg'); plt.xlabel('Year')
+plt.tight_layout(); plt.savefig('fig3_price_trends.png'); plt.close()
+
+# Chart 4 — Seasons. Average price in each calendar month relative to that year's average (1.00 = normal).
+recent = prices[prices['Year'] >= 2012].copy()
+recent['Relative price'] = recent[TARGET] / recent.groupby(['Commodity', 'Unit', 'Year'])[TARGET].transform('mean')
+season = recent.groupby(['Month', 'Unit'])['Relative price'].mean().unstack()[UNITS]
+season.plot(kind='bar', figsize=(11, 3.6), width=0.8)
+plt.axhline(1, color='black', lw=0.8); plt.ylim(0.8, 1.3)
+plt.title('Seasonal pattern by month (2012 onwards)'); plt.xlabel('Month'); plt.ylabel('Relative price')
+plt.tight_layout(); plt.savefig('fig4_seasonality.png'); plt.close()
+
+# Chart 5 — Price levels by unit (log scale): why each unit gets its own model.
+data_by_unit = [prices.loc[prices['Unit'] == u, TARGET] for u in UNITS]
+plt.figure(figsize=(7, 3.8)); plt.boxplot(data_by_unit, showfliers=False); plt.xticks([1, 2, 3], UNITS)
+plt.yscale('log'); plt.ylabel('Price in USD (log scale)'); plt.title('Price level by unit')
+plt.tight_layout(); plt.savefig('fig5_price_by_unit.png'); plt.close()
 
 
-def estimators():
-    return {
-        "XGBoost": XGBRegressor(
-            n_estimators=350, learning_rate=0.05, max_depth=6,
-            subsample=0.85, colsample_bytree=0.85,
-            objective="reg:squarederror", random_state=42, n_jobs=-1,
-        ),
-        "Linear Regression": LinearRegression(),
-        "Random Forest": RandomForestRegressor(
-            n_estimators=300, min_samples_leaf=2, random_state=42, n_jobs=-1,
-        ),
-        "Support Vector Machine": SVR(C=20, epsilon=0.05, gamma="scale"),
-    }
+# ======================================================================
+# Step 6 — Split the data and remove bad records
+#  Training data: before TEST_START (1995 - 2024).
+#  Test data: from TEST_START (2025 onwards). The models never learn from it.
+# Two clean-up rules use training data only, so nothing leaks from the test period:
+#  1. A price more than 20 times above or below the usual price of its item is removed (data-entry mistake).
+#  2. The most extreme 1% at each end of every item is trimmed (training data only).
+# ======================================================================
+train_all = prices[prices['Date'] < TEST_START]
+test_all = prices[prices['Date'] >= TEST_START]
+
+# usual (median) price of each item, from training data only
+usual = train_all.groupby(['Commodity', 'Unit'])[TARGET].median().rename('usual')
+
+def remove_mistakes(table):
+    table = table.join(usual, on=['Commodity', 'Unit'])
+    too_high = table[TARGET] > 20 * table['usual']
+    too_low = table[TARGET] < table['usual'] / 20
+    removed = table[too_high | too_low]
+    return table[~(too_high | too_low)].drop(columns='usual'), removed
+
+train_all, bad_train = remove_mistakes(train_all)
+test_all, bad_test = remove_mistakes(test_all)
+print('Impossible prices removed: training', len(bad_train), '| test', len(bad_test))
+print(bad_test.groupby(['Market Name', 'Commodity']).size().sort_values(ascending=False).head(5))
+
+# trim the extreme 1% at each end of every item (items with fewer than 10 records are kept as they are)
+def trim_extremes(table):
+    group = table.groupby(['Commodity', 'Unit'])[TARGET]
+    low, high, size = group.transform('quantile', 0.01), group.transform('quantile', 0.99), group.transform('size')
+    keep = (size < 10) | ((table[TARGET] >= low) & (table[TARGET] <= high))
+    return table[keep]
+
+train = trim_extremes(train_all).reset_index(drop=True)      # training data only
+test = test_all.reset_index(drop=True)
+print('Training rows:', len(train), '| test rows:', len(test))
 
 
-@st.cache_resource(show_spinner=False)
-def train_unit_models(cleaned_csv):
-    data = pd.read_csv(io.StringIO(cleaned_csv), parse_dates=["Price Date"])
-    data = data.sort_values("Price Date").reset_index(drop=True)
-    if len(data) < 50 or data["Unit"].nunique() != 1:
-        raise ValueError("Training requires at least 50 observations from one unit.")
-    dates = np.sort(data["Price Date"].unique())
-    if len(dates) < 2:
-        raise ValueError("At least two distinct historical dates are required.")
-    cutoff = dates[min(max(int(len(dates) * 0.8), 1), len(dates) - 1)]
-    train = data[data["Price Date"] < cutoff]
-    test = data[data["Price Date"] >= cutoff]
-    if train.empty or test.empty:
-        raise ValueError("The dataset is too small to create chronological train and test sets.")
+# ======================================================================
+# Step 7a — The four models and their settings
+# The pipeline fills gaps, turns text (market, commodity...) into numbers (one-hot encoding),
+# scales Month and Year, then fits the model.
+#  START_SETTINGS = fixed settings used in the first version of the study.
+#  SETTINGS_TO_TRY = ranges explored by the search.
+# ======================================================================
+def make_pipeline(model):
+    text_steps = Pipeline([('fill', SimpleImputer(strategy='most_frequent')),
+                           ('encode', OneHotEncoder(handle_unknown='ignore'))])
+    number_steps = Pipeline([('fill', SimpleImputer(strategy='median')), ('scale', StandardScaler())])
+    prepare = ColumnTransformer([('text', text_steps, TEXT_FEATURES), ('numbers', number_steps, NUMBER_FEATURES)])
+    return Pipeline([('prepare', prepare), ('model', model)])
 
-    x_train, y_train = train[FEATURES], train["Price_USD"]
-    x_test, y_test = test[FEATURES], test["Price_USD"]
-    rows = []
-    models = estimators()
-    for name, estimator in models.items():
-        pipeline = Pipeline([("preprocessor", build_preprocessor()), ("model", clone(estimator))])
-        pipeline.fit(x_train, y_train)
-        prediction = np.maximum(pipeline.predict(x_test), 0)
-        nonzero = y_test != 0
-        rows.append({
-            "Algorithm": name,
-            "MAE (USD)": mean_absolute_error(y_test, prediction),
-            "RMSE (USD)": mean_squared_error(y_test, prediction) ** 0.5,
-            "R²": r2_score(y_test, prediction),
-            "MAPE (%)": np.mean(np.abs((y_test[nonzero] - prediction[nonzero]) / y_test[nonzero])) * 100,
-        })
+MODELS = {'Linear Regression': LinearRegression(),
+          'Random Forest': RandomForestRegressor(random_state=42, n_jobs=-1),
+          'XGBoost': XGBRegressor(random_state=42, n_jobs=-1),
+          'SVR': SVR()}
 
-    metrics = pd.DataFrame(rows).sort_values("RMSE (USD)").reset_index(drop=True)
-    best_name = metrics.loc[0, "Algorithm"]
-    best_model = Pipeline([
-        ("preprocessor", build_preprocessor()),
-        ("model", clone(models[best_name])),
-    ])
-    best_model.fit(data[FEATURES], data["Price_USD"])
-    return metrics, best_name, best_model
+START_SETTINGS = {'Linear Regression': {},
+                  'Random Forest': {'n_estimators': 300, 'min_samples_leaf': 2},
+                  'XGBoost': {'n_estimators': 350, 'learning_rate': 0.05, 'max_depth': 6, 'subsample': 0.85, 'colsample_bytree': 0.85},
+                  'SVR': {'C': 20, 'epsilon': 0.05, 'gamma': 'scale'}}
+
+SETTINGS_TO_TRY = {'Linear Regression': {},
+                   'Random Forest': {'n_estimators': [100, 200, 300], 'min_samples_leaf': [1, 2, 4],
+                                     'max_depth': [None, 12, 20], 'max_features': ['sqrt', 0.5, 1.0]},
+                   'XGBoost': {'n_estimators': [200, 350, 500], 'learning_rate': [0.03, 0.05, 0.1],
+                               'max_depth': [4, 6, 8], 'subsample': [0.7, 0.85, 1.0], 'colsample_bytree': [0.7, 0.85, 1.0]},
+                   'SVR': {'C': [1, 5, 20, 50], 'epsilon': [0.01, 0.05, 0.1], 'gamma': ['scale', 0.01, 0.05]}}
 
 
-@st.cache_resource(show_spinner=False)
-def train_models(cleaned_csv):
-    data = pd.read_csv(io.StringIO(cleaned_csv))
-    unit_models, best_names, comparisons, skipped = {}, {}, [], {}
-    for unit in UNIT_LABELS:
-        subset = data[data["Unit"] == unit]
-        if subset.empty:
-            continue
-        try:
-            metrics, name, model = train_unit_models(subset.to_csv(index=False))
-        except ValueError as exc:
-            skipped[unit] = str(exc)
-            continue
-        unit_models[unit] = model
-        best_names[unit] = name
-        metrics.insert(0, "Unit", unit)
-        comparisons.append(metrics)
-    if not unit_models:
-        raise ValueError("No unit could be trained. " + str(skipped))
-    return pd.concat(comparisons, ignore_index=True), best_names, unit_models, skipped
+# ======================================================================
+# Step 7b — Helper functions
+# (1) rolling cross-validation rounds, (2) error scores, (3) simple comparison rules ("baselines")
+# ======================================================================
+def cv_rounds(dates):
+    """Rolling cross-validation: each round trains on the past and checks the next 6 months."""
+    month = dates.dt.to_period('M').reset_index(drop=True)
+    last = month.max()
+    rounds = []
+    for k in range(CV_FOLDS - 1, -1, -1):
+        check_end = last - k * CV_MONTHS
+        check_start = check_end - CV_MONTHS + 1
+        train_rows = np.where(month < check_start)[0]
+        check_rows = np.where((month >= check_start) & (month <= check_end))[0]
+        if len(train_rows) > 50 and len(check_rows) > 10:
+            rounds.append((train_rows, check_rows))
+    return rounds
+
+def scores(actual, predicted):
+    actual, predicted = np.asarray(actual, float), np.asarray(predicted, float)
+    return {'MAE': mean_absolute_error(actual, predicted),
+            'RMSE': mean_squared_error(actual, predicted) ** 0.5,
+            'R2': r2_score(actual, predicted),
+            'MAPE %': np.mean(np.abs((actual - predicted) / actual)) * 100}
+
+SERIES = ['Market Name', 'Commodity', 'Unit', 'Currency']      # one price series = one item in one market
+
+def add_baselines(train_part, test_part):
+    """Simple rules: last known price / same month last year / average price."""
+    out = test_part.copy()
+    out['Last price'] = out.join(train_part.sort_values('Date').groupby(SERIES)[TARGET].last().rename('x'), on=SERIES)['x']
+    last_year = train_part[train_part['Year'] == train_part['Year'].max()]
+    out['Same month last year'] = out.join(last_year.groupby(SERIES + ['Month'])[TARGET].mean().rename('x'), on=SERIES + ['Month'])['x']
+    out['Average price'] = out.join(train_part.groupby(SERIES)[TARGET].mean().rename('x'), on=SERIES)['x']
+    return out
 
 
-st.markdown('<div class="brand"><span class="brand-mark">⌁</span><div><b>FoodPrice ML</b><small>Somalia market intelligence</small></div></div>', unsafe_allow_html=True)
+# ======================================================================
+# Step 8 — Tune, cross-validate and test (the slow step)
+# For every unit and every model:
+# 1. Score the starting settings with cross-validation.
+# 2. Search several settings and keep the one with the lowest cross-validation error (RMSE).
+# 3. Train the best version on all training data and score it on the unseen test months.
+# ======================================================================
+import time
+cv_rows, test_rows, best_settings, trained, saved_predictions = [], [], {}, {}, {}
 
-with st.sidebar:
-    st.header("Currency conversion")
-    st.caption("Update these assumptions when exchange rates change.")
-    sos_rate = st.number_input("SOS per USD", min_value=1.0, value=26000.0, step=500.0)
-    sls_rate = st.number_input("SLS per USD", min_value=1.0, value=10000.0, step=500.0)
+for unit in UNITS:
+    train_u = train[train['Unit'] == unit].sort_values('Date').reset_index(drop=True)
+    test_u = add_baselines(train_u, test[test['Unit'] == unit])
+    rounds = cv_rounds(train_u['Date'])
+    seen = test_u['Last price'].notna()          # test rows whose market/item was seen in training
+    print(f'\n== {unit}: {len(train_u):,} training rows, {len(test_u):,} test rows ==')
 
-st.markdown(
-    f'<div class="hero"><div><span class="eyebrow">WFP FOOD PRICE DATA</span>'
-    '<h1>Predict commodity prices with confidence.</h1>'
-    '<p>Upload market data, compare four regression algorithms, and estimate prices in USD per kg, litre, or head—all in one workspace.</p></div>'
-    f'<div class="rate-card"><span>Currency assumption</span><b>1 USD = {sos_rate:,.0f} SOS</b><small>Change it from the sidebar</small></div></div>',
-    unsafe_allow_html=True,
-)
+    for name, model in MODELS.items():
+        start = time.time()
+        pipe = make_pipeline(clone(model))
+        pipe.set_params(**{'model__' + k: v for k, v in START_SETTINGS[name].items()})
+        start_cv = -cross_val_score(pipe, train_u[FEATURES], train_u[TARGET], cv=rounds,
+                                    scoring='neg_root_mean_squared_error').mean()
 
-uploaded = st.file_uploader("Upload the WFP food-price CSV", type=["csv"], label_visibility="collapsed")
-stage = 0
-cleaned = None
-signature = None
-
-if uploaded is not None:
-    stage = 1
-    file_bytes = uploaded.getvalue()
-    signature = hashlib.sha256(file_bytes + f"all-units-v3:{sos_rate}:{sls_rate}".encode()).hexdigest()
-    if st.session_state.get("dataset_signature") != signature:
-        st.session_state["dataset_signature"] = signature
-        st.session_state["train_requested"] = False
-        st.session_state.pop("prediction", None)
-    try:
-        raw_df = pd.read_csv(io.BytesIO(file_bytes))
-        cleaned = clean_data(raw_df, sos_rate, sls_rate)
-        st.caption("Train all available units together, then select a unit when predicting. Each unit has its own models and error scores.")
-        stage = 2
-    except Exception as exc:
-        st.error(f"The data could not be prepared: {exc}")
-
-if st.session_state.get("train_requested") and cleaned is not None:
-    stage = 3
-if st.session_state.get("prediction") is not None:
-    stage = 4
-
-st.markdown(
-    '<div class="steps">' + ''.join(
-        f'<div class="step {"on" if stage >= i else ""}"><i>{"✓" if stage >= i else i}</i>{label}</div>'
-        for i, label in enumerate(["Upload", "Preprocess", "Train", "Predict"], start=1)
-    ) + '</div>',
-    unsafe_allow_html=True,
-)
-
-left, right = st.columns([0.88, 1.32], gap="large")
-with left:
-    with st.container(border=True):
-        section_header("▣", "Dataset", "WFP food-price CSV")
-        if uploaded is None:
-            st.info("Choose a CSV file above to begin.")
-        elif cleaned is not None:
-            success_note("Data uploaded successfully", f"{len(raw_df):,} rows received.")
-            success_note("Data preprocessed successfully", f"{len(cleaned):,} historical records across {cleaned['Unit'].nunique()} units.")
-            with st.expander("Preview cleaned data"):
-                st.dataframe(cleaned.head(200), use_container_width=True, hide_index=True)
-            if len(cleaned) < 50:
-                st.warning("At least 50 historical records are required for this unit. Upload more observations to train it.")
-            if st.button("▶  Train & compare models", type="primary", use_container_width=True, disabled=len(cleaned) < 50):
-                st.session_state["train_requested"] = True
-                st.session_state.pop("prediction", None)
-                st.rerun()
-
-with right:
-    with st.container(border=True):
-        section_header("▥", "Model comparison", "Chronological model comparisons for each unit")
-        if cleaned is None or not st.session_state.get("train_requested"):
-            st.info("Upload and preprocess data, then train the four algorithms.")
+        grid = SETTINGS_TO_TRY[name]
+        if grid:
+            tries = min(SEARCH_TRIES[name], int(np.prod([len(v) for v in grid.values()])))
+            search = RandomizedSearchCV(make_pipeline(clone(model)), {'model__' + k: v for k, v in grid.items()},
+                                        n_iter=tries, cv=rounds, scoring='neg_root_mean_squared_error', random_state=42)
+            search.fit(train_u[FEATURES], train_u[TARGET])
+            best, best_cv = search.best_estimator_, -search.best_score_
+            best_settings[(unit, name)] = {k.replace('model__', ''): v for k, v in search.best_params_.items()}
         else:
-            try:
-                with st.spinner("Training XGBoost, Linear Regression, Random Forest, and SVM…"):
-                    metrics, best_names, unit_models, skipped = train_models(cleaned.to_csv(index=False))
-                success_note("Models trained successfully", f"Best model selected separately for each of {len(unit_models)} units.")
-                formatted = metrics.copy()
-                formatted["MAE (USD)"] = formatted["MAE (USD)"].map(lambda x: f"${x:,.4f}")
-                formatted["RMSE (USD)"] = formatted["RMSE (USD)"].map(lambda x: f"${x:,.4f}")
-                formatted["R²"] = formatted["R²"].map(lambda x: f"{x:,.4f}")
-                formatted["MAPE (%)"] = formatted["MAPE (%)"].map(lambda x: f"{x:,.2f}%")
-                st.dataframe(formatted, use_container_width=True, hide_index=True)
-                for unit, name in best_names.items():
-                    st.write(f"USD per {UNIT_LABELS[unit]}: {name}")
-                for unit, reason in skipped.items():
-                    st.warning(f"{unit} was not trained: {reason}")
-                model_bytes = io.BytesIO()
-                joblib.dump({"models": unit_models, "best_algorithms": best_names, "features": FEATURES}, model_bytes)
-                st.download_button("Download models for all units", model_bytes.getvalue(), "food_price_models_by_unit.joblib", "application/octet-stream", use_container_width=True)
-            except Exception as exc:
-                st.error(f"Model training failed: {exc}")
-                unit_models = {}
+            best, best_cv = make_pipeline(clone(model)).fit(train_u[FEATURES], train_u[TARGET]), start_cv
+            best_settings[(unit, name)] = {}
 
-if cleaned is not None and st.session_state.get("train_requested") and "unit_models" in locals() and unit_models:
-    with st.container(border=True):
-        section_header("↗", "Price prediction", "Choose the unit and market conditions.")
-        selected_unit = st.selectbox("Prediction unit", list(unit_models), format_func=lambda u: f"USD per {UNIT_LABELS[u]}")
-        if st.session_state.get("prediction_unit") != selected_unit:
-            st.session_state["prediction_unit"] = selected_unit
-            st.session_state.pop("prediction", None)
-        best_model = unit_models[selected_unit]
-        prediction_data = cleaned[cleaned["Unit"] == selected_unit]
+        trained[(unit, name)] = best
+        predicted = np.maximum(best.predict(test_u[FEATURES]), 0)       # prices cannot be negative
+        saved_predictions[(unit, name)] = predicted
+        test_rows.append({'Unit': unit, 'Method': name, 'Rows': int(seen.sum()),
+                          **scores(test_u.loc[seen, TARGET], predicted[seen.values])})
+        cv_rows.append({'Unit': unit, 'Model': name, 'CV error (start settings)': start_cv, 'CV error (tuned)': best_cv,
+                        'Best settings': json.dumps(best_settings[(unit, name)], default=str)})
+        print(f'  {name:18s} CV error {start_cv:.3f} -> {best_cv:.3f}   ({time.time() - start:.0f} s)')
 
-        c1, c2, c3, c4, c5 = st.columns([1.1, 1.1, 1.35, 1, 0.8])
-        with c1:
-            town = st.selectbox("Town", sorted(prediction_data["Admin 2"].unique()))
-        town_data = prediction_data[prediction_data["Admin 2"] == town]
-        with c2:
-            market = st.selectbox("Market", sorted(town_data["Market Name"].unique()))
-        market_data = town_data[town_data["Market Name"] == market]
-        with c3:
-            commodity = st.selectbox("Commodity", sorted(market_data["Commodity"].unique()))
-        with c4:
-            month = st.selectbox("Month", range(1, 13), format_func=lambda m: pd.Timestamp(2000, m, 1).strftime("%B"))
-        min_year, max_year = int(prediction_data["Year"].min()), int(prediction_data["Year"].max())
-        with c5:
-            year = st.number_input("Year", min_value=min_year, max_value=max_year + 10, value=max_year + 1, step=1)
+    for rule in ['Last price', 'Same month last year', 'Average price']:
+        ok = test_u[rule].notna()
+        test_rows.append({'Unit': unit, 'Method': 'Rule: ' + rule, 'Rows': int(ok.sum()),
+                          **scores(test_u.loc[ok, TARGET], test_u.loc[ok, rule])})
+    saved_predictions[(unit, 'test table')] = test_u
 
-        currency_mode = market_data[market_data["Commodity"] == commodity]["Currency"].mode()
-        currency = currency_mode.iloc[0] if not currency_mode.empty else prediction_data["Currency"].mode().iloc[0]
-        if st.button("Predict price", type="primary", use_container_width=True):
-            input_row = pd.DataFrame([{
-                "Admin 2": town, "Market Name": market, "Commodity": commodity,
-                "Month": int(month), "Year": int(year), "Currency": currency, "Unit": selected_unit,
-            }])
-            predicted = max(float(best_model.predict(input_row)[0]), 0.0)
-            st.session_state["prediction"] = {
-                "price": predicted, "commodity": commodity, "market": market, "unit": selected_unit,
-                "month": pd.Timestamp(2000, month, 1).strftime("%B"), "year": int(year),
-            }
-            st.rerun()
+cv_table = pd.DataFrame(cv_rows)
+test_table = pd.DataFrame(test_rows)
+print('\nFinished.')
 
-        result = st.session_state.get("prediction")
-        if result:
-            st.markdown(
-                f'<div class="result"><small>PREDICTED PRICE</small>'
-                f'<strong>${result["price"]:,.2f} <span>USD / {UNIT_LABELS[result["unit"]]}</span></strong>'
-                f'<p>{result["commodity"]} · {result["market"]} · {result["month"]} {result["year"]}</p></div>',
-                unsafe_allow_html=True,
-            )
-            st.success("Prediction made successfully.")
-            if result["year"] > max_year:
-                st.warning("This year is beyond the historical data range. Uncertainty increases farther into the future.")
 
-st.markdown('<p class="disclaimer">Predictions are statistical estimates based on the uploaded historical data and exchange-rate assumptions. They should support—not replace—market monitoring and professional judgment.</p>', unsafe_allow_html=True)
+# ======================================================================
+# Step 9a — Results: cross-validation (tuning) table
+# How well each model predicted later months it had not been trained on (inside 1995-2024),
+# before and after tuning. CV error = typical mistake in USD (RMSE); lower is better.
+# Compare models only within the same unit.
+# ======================================================================
+def explain_cv(row):
+    change = (row['CV error (tuned)'] / row['CV error (start settings)'] - 1) * 100
+    text = 'Tuning made little difference. ' if abs(change) < 1 else (f'Tuning cut the error by {-change:.0f}%. ' if change < 0 else 'Tuning did not help. ')
+    best = cv_table[cv_table['Unit'] == row['Unit']]['CV error (tuned)'].min()
+    return text + ('Lowest error in this unit, so it is chosen.' if row['CV error (tuned)'] == best else 'Not the lowest error in this unit.')
 
+cv_show = cv_table.drop(columns='Best settings').round(3)
+cv_show['Explanation'] = cv_table.apply(explain_cv, axis=1)
+print(cv_show.to_string())
+
+
+# ======================================================================
+# Step 9b — Results: test on unseen months (2025 onwards)
+# MAE = average mistake (USD); RMSE = like MAE but punishes big mistakes; R2 = share of price
+# changes explained (1 perfect, 0 = no better than the average); MAPE % = mistake as % of price.
+# A model is only worth using if its RMSE is lower than the rule "Last price".
+# ======================================================================
+RULE_TEXT = {'Rule: Last price': 'Simple rule: assume the price stays as in the last known month.',
+             'Rule: Same month last year': 'Simple rule: assume the price equals the same month of the last training year.',
+             'Rule: Average price': 'Simple rule: assume the price equals the long-run average of that market and item.'}
+
+def explain_test(row, last_price_rmse):
+    if row['Method'] in RULE_TEXT:
+        return RULE_TEXT[row['Method']]
+    change = (row['RMSE'] / last_price_rmse - 1) * 100
+    versus = f'{abs(change):.0f}% {"lower" if change < 0 else "higher"} error than the last-price rule'
+    if row['R2'] < 0:
+        fit = 'worse than simply guessing the average price'
+    elif row['R2'] < 0.3:
+        fit = 'explains little of the price variation'
+    elif row['R2'] < 0.7:
+        fit = 'explains part of the price variation'
+    else:
+        fit = 'explains most of the price variation'
+    return f'{versus.capitalize()}; {fit}.'
+
+result_tables = {}
+for unit in UNITS:
+    table = test_table[test_table['Unit'] == unit].sort_values('RMSE').drop(columns='Unit').round(3).reset_index(drop=True)
+    last_rmse = table.loc[table['Method'] == 'Rule: Last price', 'RMSE'].iloc[0]
+    table['Explanation'] = table.apply(lambda row: explain_test(row, last_rmse), axis=1)
+    result_tables[unit] = table
+    print(f'\n------ {unit} ------')
+    print(table.to_string())
+
+print('\nPLAIN-LANGUAGE SUMMARY')
+for unit in UNITS:
+    t = test_table[test_table['Unit'] == unit].set_index('Method')
+    models_only = t[~t.index.str.startswith('Rule')]
+    best_model = models_only['RMSE'].idxmin()
+    rule_rmse = t.loc['Rule: Last price', 'RMSE']
+    verdict = 'BETTER than' if models_only.loc[best_model, 'RMSE'] < rule_rmse else 'NOT better than'
+    print(f"{unit}: the best model on the test months is {best_model} (RMSE {models_only.loc[best_model, 'RMSE']:.3f}); "
+          f"this is {verdict} the simple rule 'price stays at the last known value' (RMSE {rule_rmse:.3f}).")
+pd.concat(result_tables, names=['Unit']).reset_index(level=0).to_csv('test_results_explained.csv', index=False)
+
+
+# ======================================================================
+# Step 10 — Visualise the results (charts are saved as picture files)
+# ======================================================================
+
+# Chart 6 — Test error of every method. Orange = simple rules, blue = machine-learning models.
+fig, axes = plt.subplots(1, 3, figsize=(13, 4))
+for ax, unit in zip(axes, UNITS):
+    t = test_table[test_table['Unit'] == unit].sort_values('RMSE')
+    colours = ['#ff7f0e' if m.startswith('Rule') else '#1f77b4' for m in t['Method']]
+    ax.barh(t['Method'].str.replace('Rule: ', ''), t['RMSE'], color=colours)
+    ax.invert_yaxis(); ax.set_title(f'{unit}: test RMSE (lower is better)'); ax.set_xlabel('USD')
+plt.tight_layout(); plt.savefig('fig6_test_error.png'); plt.close()
+
+# Chart 7 — Did tuning help? Cross-validation error before and after the search.
+fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
+for ax, unit in zip(axes, UNITS):
+    t = cv_table[cv_table['Unit'] == unit].set_index('Model')[['CV error (start settings)', 'CV error (tuned)']]
+    t.plot(kind='bar', ax=ax, color=['#bbbbbb', '#1f77b4'], legend=(unit == 'KG'))
+    ax.set_title(unit); ax.set_xlabel(''); ax.set_ylabel('CV error (USD)')
+    ax.tick_params(axis='x', rotation=30)
+plt.tight_layout(); plt.savefig('fig7_tuning_effect.png'); plt.close()
+
+# Chart 8 — Predicted vs. real prices (test months), best model of each unit.
+best_model_for = cv_table.loc[cv_table.groupby('Unit')['CV error (tuned)'].idxmin()].set_index('Unit')['Model']
+fig, axes = plt.subplots(1, 3, figsize=(13, 4))
+for ax, unit in zip(axes, UNITS):
+    name = best_model_for[unit]
+    table = saved_predictions[(unit, 'test table')]
+    ax.scatter(table[TARGET], saved_predictions[(unit, name)], s=5, alpha=0.4)
+    top = max(table[TARGET].max(), saved_predictions[(unit, name)].max())
+    ax.plot([0, top], [0, top], color='red', lw=1)
+    ax.set_title(f'{unit}: {name}'); ax.set_xlabel('Real price (USD)'); ax.set_ylabel('Predicted price (USD)')
+plt.tight_layout(); plt.savefig('fig8_predicted_vs_real.png'); plt.close()
+
+# Chart 9 — Average KG price by month, real vs. predicted.
+name = best_model_for['KG']
+table = saved_predictions[('KG', 'test table')].copy()
+table['Predicted'] = saved_predictions[('KG', name)]
+table['Last price rule'] = table['Last price']
+monthly = table.groupby('YM')[[TARGET, 'Predicted', 'Last price rule']].mean()
+monthly.index = monthly.index.to_timestamp()
+monthly.rename(columns={TARGET: 'Real'}).plot(figsize=(11, 3.8), marker='o', markersize=3)
+plt.title(f'KG: average monthly price in the test period ({name})'); plt.ylabel('USD per kg')
+plt.tight_layout(); plt.savefig('fig9_monthly_real_vs_predicted.png'); plt.close()
+
+
+# ======================================================================
+# Step 11 — Train the final models and save them
+# The best model for each unit (lowest cross-validation error) is retrained on ALL available
+# data, including 2025-2026, using the same cleaning rules, then saved.
+# ======================================================================
+everything = pd.concat([train_all, test_all], ignore_index=True)       # training + test data, mistakes removed
+everything = trim_extremes(everything)
+
+final_models, info = {}, {}
+for unit in UNITS:
+    name = best_model_for[unit]
+    rows = everything[everything['Unit'] == unit]
+    model = make_pipeline(clone(MODELS[name]))
+    model.set_params(**{'model__' + k: v for k, v in best_settings[(unit, name)].items()})
+    final_models[unit] = model.fit(rows[FEATURES], rows[TARGET])
+    mae = test_table[(test_table['Unit'] == unit) & (test_table['Method'] == name)]['MAE'].iloc[0]
+    info[unit] = {'model': name, 'test_mae': float(mae), 'rows': len(rows)}
+    print(f'{unit}: {name} trained on {len(rows):,} rows')
+
+known_items = everything[['Admin 2', 'Market Name', 'Commodity', 'Unit', 'Currency']].drop_duplicates()
+joblib.dump({'models': final_models, 'info': info, 'items': known_items, 'last_date': str(everything['Date'].max().date())},
+            'food_price_models_by_unit.joblib')
+cv_table.to_csv('cross_validation_results.csv', index=False)
+print('Saved: food_price_models_by_unit.joblib')
+
+
+# ======================================================================
+# Step 12 — Predict a price
+# Choose a town, market, commodity, month and year by typing a number. The answer is in US dollars
+# per unit with the typical error on unseen months. Years after the last year in the data are
+# extrapolations: tree-based models tend to repeat the latest level.
+# ======================================================================
+def predict_price(town, market, commodity, month, year):
+    item = known_items[(known_items['Admin 2'] == town) & (known_items['Market Name'] == market) &
+                       (known_items['Commodity'] == commodity)].iloc[0]
+    row = pd.DataFrame([{'Admin 2': town, 'Market Name': market, 'Commodity': commodity,
+                         'Month': month, 'Year': year, 'Currency': item['Currency'], 'Unit': item['Unit']}])
+    return max(float(final_models[item['Unit']].predict(row[FEATURES])[0]), 0), item['Unit']
+
+def ask(question, options, sort=True):
+    options = sorted(options) if sort else list(options)
+    for number, option in enumerate(options, 1):
+        print(f'  {number}. {option}')
+    while True:
+        answer = input(question + ' (type the number): ').strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1]
+        print('  Please type one of the numbers above.')
+
+town = ask('Town', known_items['Admin 2'].unique())
+market = ask('Market', known_items[known_items['Admin 2'] == town]['Market Name'].unique())
+commodity = ask('Commodity', known_items[(known_items['Admin 2'] == town) & (known_items['Market Name'] == market)]['Commodity'].unique())
+month = ask('Month', range(1, 13), sort=False)
+year = int(input('Year (for example 2026): '))
+price, unit = predict_price(town, market, commodity, int(month), year)
+print(f'\nPredicted price of {commodity} in {market}, {month:02d}/{year}: ${price:.2f} per {unit}')
+print(f"Typical error on unseen months: about ${info[unit]['test_mae']:.2f} (model: {info[unit]['model']})")
