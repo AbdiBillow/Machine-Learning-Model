@@ -1,22 +1,18 @@
-Somalia Food Price Prediction App
-This Streamlit app cleans WFP food-price data, compares XGBoost, Linear Regression,
-Random Forest, and Support Vector Regression, selects the model with the lowest
-chronological test RMSE, retrains it on all historical observations, and predicts
-the USD price of 1 kg of a selected commodity.
-Run locally
-```bash
-python -m pip install -r requirements.txt
-streamlit run app.py
-```
-Upload `WFP Food Price Original Data.csv` when prompted.
-Modeling decisions
-Only `Unit = KG` rows are used, so predictions represent 1 kg.
-Only historical `Data Type = Aggregated` rows are used; source forecast rows are excluded.
-Dates are parsed into month and year.
-Duplicate, incomplete, non-positive, and extreme commodity-level observations are removed.
-SOS and SLS prices are converted to USD using editable exchange-rate assumptions in the sidebar.
-Evaluation uses the latest 20% of observations as a chronological holdout.
-The best model is selected using the lowest RMSE and then retrained on all cleaned data.
-Required CSV columns
-`Admin 1`, `Admin 2`, `Market Name`, `Commodity`, `Price Date`, `Price`, `Unit`,
-`Currency`, and `Data Type`.
+# Somalia Food Price Predictor
+
+Streamlit app and MSc thesis code: *Food Price Prediction Using Machine Learning in Somalia* (SIMAD, 2026).
+
+## What the app does
+1. Upload the WFP/HDX food price CSV (columns `date, admin2, market, commodity, unit, currency, price, priceflag`).
+2. Cleans the data (records from 15 Jan 1995, units kg / litre / head) and converts prices to USD with the exchange rate of the same month (missing months use the mean training-period rate).
+3. **Data visualization**: price trend, spread by unit, seasonality, records per year.
+4. Trains Linear Regression, Random Forest, XGBoost and SVR per unit, with rolling cross-validation (**hyperparameter tuning** in the sidebar's Full mode).
+5. **Results table** tested on 2025+ months, compared with simple rules, each with a plain-English explanation.
+6. Predicts the price for a chosen town, market, commodity, month and year.
+
+## Files
+- `app.py` – Streamlit interface
+- `pipeline.py` – all data and model logic (no Streamlit)
+- `test.py` – tests (`pytest`)
+
+Run locally: `pip install -r requirements.txt` then `streamlit run app.py`.
