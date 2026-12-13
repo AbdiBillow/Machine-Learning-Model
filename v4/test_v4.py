@@ -62,3 +62,11 @@ assert len(valid.attrs['issues'])==3
 assert valid.attrs['issues'][0]['CSV row']==4
 assert normalize(combine('Prices',[sample]),'Prices').shape[0]==1
 print('WFP tests passed')
+rain = b'admin1,month,rainfall_mm\nBay,2024-12,0\nBanadir,2025-01,12.47\n'
+monthly = normalize(rain,'Rainfall')
+assert monthly.AvailableDate.tolist()==['2025-01-01','2025-02-01']
+assert monthly.Value.tolist()==[0,12.47] and monthly.Region.tolist()==['Bay','Banadir']
+assert monthly.attrs['inferred_availability']
+assert normalize(combine('Rainfall',[rain,rain]),'Rainfall').shape[0]==2
+assert normalize(b'admin1,month,rainfall_mm,AvailableDate\nBay,2024-12,0,2025-01-17','Rainfall').AvailableDate.iloc[0]=='2025-01-17'
+print('Regional rainfall checks passed')
