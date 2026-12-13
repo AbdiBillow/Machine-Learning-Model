@@ -2,7 +2,7 @@
 
 [Open the V4 application](https://somalia-food-price-outlook-v4.streamlit.app/)
 
-The Streamlit app serves published V4 forecasts. Training runs in the separate Somalia_Food_Price_Forecasting_V4.ipynb Colab notebook. Only publish an archive you produced and reviewed. The app reads forecasts without executing uploaded models.
+The Streamlit app serves published V4 forecasts. Admins can train in Pipeline or export data for Train_V4.ipynb in Colab. Only publish an archive you produced and reviewed. The app reads forecasts without executing uploaded models.
 
 ## First deployment
 
@@ -17,27 +17,17 @@ The Streamlit app serves published V4 forecasts. Training runs in the separate S
 4. Sign in and open Access. Create a User only after verifying the recipient and deliver the initial password securely. You can also assign an existing Supabase account, promote, demote or suspend another account. Suspension applies on the next server interaction. Manage password recovery in Supabase Auth. Sessions require a new login after token expiry.
 5. Test a separate User login. Confirm only Forecasts appears. Check that the selected USD result matches the same row in future_forecasts.csv.
 
-## Monthly update
+## Monthly updates in Streamlit
 
-Use UTF-8 CSV files with ISO dates. Keep consistent names and units across batches. Preview and archive one batch at a time.
+1. Choose **Update historical data** on the dashboard or sidebar. Download the CSV template. Use the WFP format including market IDs and local exchange observations, or select Verified USD for screened USD amounts. Upload monthly batches or corrected records. Review the preview and select **Save historical update**.
+2. Choose **Upload external data** for rainfall, conflict, world prices or other external indicators. Use the template for that source. Supply actual availability dates to avoid using information before it was released. Use a consistent region, district and market scope per feature. Leave geography blank for global data. Select **Save external update**.
+3. In **Pipeline → Preprocess**, choose batches and run preprocessing. Review the retained price count, screening audit and external coverage. Later files take precedence on matching keys. Earlier originals remain available in Data & models. The current upload alone does not change displayed forecasts.
+4. **Train & tune** offers fast fitting or three parameter combinations per ML model. Choose two to five expanding time folds. The lowest pooled validation MAE wins per unit and horizon. A later block calibrates prediction intervals, followed by three held-out target months. The final model refits using all available targets. Groups with insufficient history are skipped.
+5. Inspect the **Evaluation** table, fold results and comparison charts. **Visualize** displays historical trends, seasonality, distribution summaries and annual coverage. **Forecast & publish** lets you preview, download, archive or publish a release. Archive before closing the session to retain a run. **Data & models** can reactivate an archived release.
+6. To use Colab instead, build the screened ZIP under **Data & models** and select **Download training ZIP**. Train_V4.ipynb expects the four source groups. Use **Upload → Model release** for the resulting ZIP. Standalone national FX files do not replace local market observations.
 
-| Source | Columns |
-|---|---|
-| Prices | Date,Region,District,Market,Commodity,Unit,PriceType,Price_USD |
-| Local currency prices | Date,Region,District,Market,Commodity,Unit,PriceType,Price,Currency |
-| Exchange rates | Date,Currency,Rate (local units per USD) |
-| Rainfall, Conflict, World prices | Date,AvailableDate,Feature,Region,District,Market,Value |
+The initial historical view reconstructs the September–November 2026 estimates from the original four private batches. The app verifies 1,494 rows against a reference digest at display precision. A subsequently published release takes precedence. Keep the original batches. Historical forecasts are retrospective estimates.
 
-Use KG, L or Head for the supplied V4 notebook. WFP admin1, admin2 and usdprice map to Region, District and Price_USD. USD takes priority. For local prices supply exchange rates separately. Never mix local and USD layouts within one export. Monthly records with the same series and month use the last uploaded row, so aggregate multiple observations before upload. Earlier files remain downloadable.
+## Tests
 
-For external series, leave unused geography fields empty. Keep a consistent geographic scope per feature and distinguish commodity-specific features such as WorldRiceUSD and WorldWheatUSD. AvailableDate must reflect when the value was actually available.
-
-1. In Data & models select the source batches. Exclude incorrect batches. Build and download training.zip. Extract it and upload the CSVs into a fresh Colab runtime.
-2. Set PRICE_CSV to '/content/prices.csv'. Set EXTERNAL_CSV and FX_CSV to '/content/external.csv' and '/content/fx.csv' when provided. Leave unused paths empty. Keep DEMO false. Review validation dates, coverage and performance against baseline rules. Run all 13 steps.
-3. Download v4_results.zip from Colab. It must contain manifest.json, models.joblib and future_forecasts.csv at the archive root. Check your project's file size limit before upload. The app accepts forecast CSVs up to 30 MB inside the release.
-4. Upload → Model release → Archive validated upload. In Data & models choose the release, inspect the preview and metrics, then publish. Select a previous version and publish again to roll back. Uploading source files alone never changes live forecasts.
-5. Forecasts are limited to available market and commodity combinations and the one to three months following the published data cutoff. The interval is a model estimate. Review empirical coverage before using it for planning.
-
-## Local checks
-
-From the v4 directory run pip install -r requirements.txt and python test_v4.py. Tests use mock cloud responses and synthetic inputs. They do not test live database permissions or model accuracy.
+From v4 run python test_v4.py and python test_workflow.py. Tests use synthetic data and mock cloud responses.
