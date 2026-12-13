@@ -48,7 +48,7 @@ def snapshot_save(kind,filename,raw,df,api):
 
 def intake(api):
     st.subheader('1 · Upload new observations')
-    source=st.radio('Data format',list(TEMPLATES),horizontal=True)
+    source=st.radio('Data format',list(TEMPLATES),horizontal=True,key='update_source')
     st.download_button('Download CSV template',TEMPLATES[source]+'\n',source.lower().replace(' ','_')+'.csv','text/csv')
     st.code(TEMPLATES[source],language=None)
     if source==HIST:
@@ -58,8 +58,10 @@ def intake(api):
         st.caption('Use positive USD per KG, L or Head. Match the archived spelling of each market and commodity.')
     else:
         st.caption('Use YYYY-MM-DD and the actual release date. For other external series, keep one geographic scope per feature. Leave geographic columns blank for national data.')
-    file=st.file_uploader('Upload historical data' if source in [HIST,'Verified USD'] else 'Upload external data',type='csv',key='batch_'+source)
-    if not file:return
+    file=st.file_uploader('Choose a historical price CSV' if source in [HIST,'Verified USD'] else 'Choose an external CSV',type='csv',key='batch_'+source)
+    if not file:
+        st.caption('Select your CSV to preview it, then save the validated update.')
+        return
     raw=file.getvalue()
     kind=HIST if source=='Verified USD' else source
     fmt,df=read_source(kind,raw)
@@ -101,8 +103,6 @@ def charts(d):
 
 def workspace(api,inventory,outlook):
     ss=st.session_state
-    if st.button('Upload historical WFP data or external data',type='primary'):
-        ss['stage']='Upload'
     stage=st.radio('Pipeline',['Upload','Preprocess','Train & tune','Evaluation','Visualize','Forecast & publish'],horizontal=True,key='stage')
     if stage=='Upload':
         intake(api)
