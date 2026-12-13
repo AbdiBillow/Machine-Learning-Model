@@ -23,6 +23,8 @@ def normalize(raw, kind):
     alias['price(usd)'] = 'Price_USD'
     if kind in KINDS[1:4]:
         alias.update(month='Date', available_date='AvailableDate')
+    if kind=='Conflict':
+        alias.update(events='events',fatalities='fatalities')
     if kind=='Rainfall':
         alias['rainfall_mm']='Value'
     df.columns = [alias.get(c.strip().lower(), c.strip()) for c in df]
@@ -32,6 +34,8 @@ def normalize(raw, kind):
     require('Date' in df, 'Include Date.')
     df = df[~df.Date.str.startswith('#')].copy()
     inferred = False
+    measures = [c for c in ('events','fatalities') if c in df] if kind=='Conflict' else []
+    source_rows = len(df)
     if kind in KINDS[1:4]:
         month = pd.to_datetime(df.Date,format='mixed',errors='coerce')
         require(month.notna().all(), 'Month must include a year, e.g. 2025-01.')
@@ -57,6 +61,14 @@ def normalize(raw, kind):
         for c in KEY[:3]:
             if c not in df:
                 df[c] = ''
+        if measures:
+            require('Value' not in df and 'Feature' not in df,'Use separate count columns or Feature and Value, not both.')
+            df = df.melt(id_vars=[c for c in EXT if c!='Feature'],value_vars=measures,
+                         var_name='Feature',value_name='Value')
+            df['Feature'] = 'conflict_'+df.Feature
+            counts = pd.to_numeric(df.Value,errors='coerce')
+            require((counts.ge(0) & counts.mod(1).eq(0)).all(),'Events and fatalities must be nonnegative whole counts.')
+            require(not df.duplicated(EXT).any(),'Duplicate conflict counts for the same location, date and release.')
         if 'Feature' not in df:
             df['Feature'] = kind
         keys, keep, numbers = EXT, ['Value'], ['Value']
@@ -106,6 +118,8 @@ def normalize(raw, kind):
                  ((df.Lower90>=0)&(df.Lower90<=df.Forecast)&(df.Forecast<=df.Upper90)&np.isfinite(df.Upper90))).all(),
                 'Invalid interval.')
         require(not df.duplicated(keys).any(), 'Duplicate forecast selection.')
+    if measures:
+        df.attrs['source_rows'] = source_rows
     if inferred:
         df.attrs['inferred_availability'] = True
     if issues:
