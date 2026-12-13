@@ -52,3 +52,13 @@ with patch('requests.request',mock):
     a.run()
     assert a.warning and not a.radio
 print('Checks passed')
+
+wfp = b'date,admin1,admin2,market,commodity,unit,priceflag,pricetype,currency,price,usdprice\n#date,#adm1,#adm2,#name,#item,#unit,#flag,#type,#cur,#price,#usd\n'
+obs = b'2026-09-01,Bay,Baidoa,Baidoa,Maize,KG,actual,Retail,SOS,26000,1.0\n'
+sample = wfp+obs+obs.replace(b'Bay',b'')+obs.replace(b'actual',b'forecast')+obs.replace(b'1.0\n',b'0\n')
+valid = normalize(sample,'Prices')
+assert valid.Price_USD.tolist()==[1.0]
+assert len(valid.attrs['issues'])==3
+assert valid.attrs['issues'][0]['CSV row']==4
+assert normalize(combine('Prices',[sample]),'Prices').shape[0]==1
+print('WFP tests passed')
