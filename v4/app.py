@@ -27,7 +27,11 @@ except (FileNotFoundError,KeyError):
 
 def api(path, method='GET', *, token=None, body=None, binary=None):
     key = PUBLIC if token is not None else SERVICE
-    headers = {'apikey':key,'Authorization':'Bearer '+(token or key)}
+    headers = {'apikey':key}
+    if token:
+        headers['Authorization'] = 'Bearer '+token
+    elif not key.startswith('sb_'):
+        headers['Authorization'] = 'Bearer '+key
     if binary is not None:
         headers['Content-Type']='application/octet-stream'
     r = requests.request(method,URL+path,headers=headers,json=body,data=binary,timeout=60)
