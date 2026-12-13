@@ -163,9 +163,32 @@ def upload():
         df, manifest = release(data)
         st.json(manifest,expanded=False)
     else:
-        df = normalize(data,kind)
+        try:
+            df = normalize(data,kind)
+        except (ValueError,KeyError,TypeError,AttributeError) as error:
+            st.error('Import stopped before archiving.')
+            st.text(str(error)[:350])
+            try:
+                headers = pd.read_csv(BytesIO(data),nrows=0).columns
+                st.text('Detected columns: '+', '.join(headers))
+            except ValueError:
+                st.info('Export a UTF-8 CSV with a header row.')
+            return
+        if kind=='Prices' and df.attrs.get('issues'):
+            issues = pd.DataFrame(df.attrs['issues'])
+            st.warning(f'{len(issues):,} rows excluded from training. The original CSV will be preserved.')
+            st.dataframe(issues.head(15),hide_index=True)
+            st.download_button('Download validation report',issues.to_csv(index=False),'price_issues.csv')
+        if kind=='Prices':
+            st.caption('Price field: '+('USD' if 'Price_USD' in df else 'Local price and currency · check exchange rates before training'))
+            st.text(f'{df.Market.nunique()} markets · {df.Commodity.nunique()} commodities')
     st.write(f'{len(df):,} eligible rows · {df.Date.min()} to {df.Date.max()}')
     st.dataframe(df.head(10),hide_index=True)
+    digest = hashlib.sha256(data).hexdigest()
+    if table('assets',f'kind=eq.{kind}&digest=eq.{digest}&select=id&limit=1'):
+        st.success('Already archived. This exact file is saved under Data & models.')
+        return
+    st.info('Validated. Select Archive validated upload to save this file.')
     if st.button('Archive validated upload',type='primary'):
         admin()
         key = str(uuid.uuid4())
