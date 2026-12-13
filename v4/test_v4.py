@@ -70,3 +70,10 @@ assert monthly.attrs['inferred_availability']
 assert normalize(combine('Rainfall',[rain,rain]),'Rainfall').shape[0]==2
 assert normalize(b'admin1,month,rainfall_mm,AvailableDate\nBay,2024-12,0,2025-01-17','Rainfall').AvailableDate.iloc[0]=='2025-01-17'
 print('Regional rainfall checks passed')
+conflict = b'admin1,month,events,fatalities\nBay,2023-12,3,0\nBay,2024-01,4,5\n'
+c = normalize(conflict,'Conflict')
+assert len(c)==4 and c.attrs['source_rows']==2
+assert c.AvailableDate.tolist()==['2024-01-01','2024-02-01']*2
+export = normalize(combine('Conflict',[conflict,conflict]),'Conflict')
+assert export.pivot(index='Date',columns='Feature',values='Value').to_dict('list')=={'conflict_events':[3,4],'conflict_fatalities':[0,5]}
+print('Conflict round trip passed')
