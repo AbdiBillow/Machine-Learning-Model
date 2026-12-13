@@ -186,6 +186,8 @@ def upload():
         if kind=='Prices':
             st.caption('Price field: '+('USD' if 'Price_USD' in df else 'Local price and currency · check exchange rates before training'))
             st.text(f'{df.Market.nunique()} markets · {df.Commodity.nunique()} commodities')
+    if 'source_rows' in df.attrs:
+        st.text(f"{df.attrs['source_rows']:,} source rows · {df.Region.nunique()} region labels · "+', '.join(df.Feature.unique()))
     st.write(f'{len(df):,} eligible rows · {df.Date.min()} to {df.Date.max()}')
     st.dataframe(df.head(10),hide_index=True)
     digest = hashlib.sha256(data).hexdigest()
@@ -230,6 +232,10 @@ def dashboard():
                 st.error('File integrity check failed.')
                 st.stop()
             st.success(f'Original CSV verified · {len(external):,} rows · {external.Date.min()} to {external.Date.max()}')
+            if 'source_rows' in external.attrs:
+                st.text(f"{external.attrs['source_rows']:,} source rows · {external.Region.nunique()} region labels")
+                for feature,n in external.Feature.value_counts().items():
+                    st.text(f'{feature}: {n:,} observations')
             if external.attrs.get('inferred_availability'):
                 st.caption('Assumed availability on the first day of the following month.')
             st.dataframe(external.head(10),hide_index=True)
