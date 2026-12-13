@@ -112,12 +112,27 @@ def active():
     return rows[0]['asset'] if rows else None
 
 
-def outlook():
-    current = active()
-    if not current:
-        st.info('No forecasts published yet. An administrator must publish a V4 model release.')
-        return
-    df = normalize(store(current+'.csv'),'Model release')
+def outlook(df=None):
+    if df is None:
+        current=active()
+        if current:
+            df=normalize(store(current+'.csv'),'Model release')
+        else:
+            from workflow import historical
+            try:
+                df=historical(inventory(),store)
+            except ValueError as error:
+                st.error(str(error) if role=='Admin' else 'Historical forecasts are being verified.')
+                return
+            if df is None:
+                st.info('No forecasts published yet.')
+                return
+            st.caption('V4 · Four-source release · Screened market exchange rates')
+    df=df.copy()
+    df['TargetDate']=pd.to_datetime(df.TargetDate).dt.strftime('%Y-%m-%d')
+    if pd.Timestamp(df.TargetDate.max()).to_period('M')<pd.Timestamp.now(tz='Africa/Mogadishu').tz_localize(None).to_period('M'):
+        st.warning('Historical forecasts · '+pd.Timestamp(df.TargetDate.min()).strftime('%B %Y')+' – '+pd.Timestamp(df.TargetDate.max()).strftime('%B %Y')+'. These are estimates for past months.')
+    st.caption(f'{df.Market.nunique()} markets · {df.Commodity.nunique()} commodities · {len(df):,} estimates')
     st.caption('USD per selected unit   •   Based on observations through '+pd.Timestamp(df.Date.iloc[0]).strftime('%B %Y'))
     with st.container(border=True):
         cols = st.columns(3)
@@ -138,6 +153,8 @@ def outlook():
     st.subheader('Available monthly forecasts')
     view = df.sort_values('TargetDate')[['TargetDate','Forecast','Lower90','Upper90','UsedMethod']]
     st.dataframe(view,hide_index=True)
+    if len(view)>1:
+        st.line_chart(view.set_index('TargetDate')[['Forecast','Lower90','Upper90']])
     st.caption('Forecasts are estimates. Actual market prices may fall outside the interval.')
 
 
@@ -224,7 +241,7 @@ def dashboard():
     def label(k):
         x = lookup[k]
         return f"{x['kind']} · {x['name']} · {x['created'][:16]} · {k[:6]}"
-    st.write('Published model',label(current) if current else 'None')
+    st.write('Published model',label(current) if current else 'Initial historical release · Sep–Nov 2026 (subject to verification)')
     chosen = st.selectbox('Archived file',list(lookup),format_func=label)
     if st.checkbox('Retrieve original file'):
         raw = store(chosen)
@@ -325,9 +342,21 @@ try:
     uid, role = authenticate()
     pages = {'Forecasts':outlook}
     if role=='Admin':
-        pages.update({'Data & models':dashboard,'Upload':upload,'Access':access})
-    page = st.sidebar.radio('Workspace',list(pages))
-    pages[page]()
+        from workflow import workspace
+        pages.update({'Pipeline':lambda:workspace((admin,uid,store,table),inventory,outlook),'Data & models':dashboard,'Upload':upload,'Access':access})
+    page = st.sidebar.radio('Workspace',list(pages),key='Workspace')
+    if role=='Admin':
+        def open_upload():
+            st.session_state['Workspace']='Pipeline'
+            st.session_state['stage']='Upload'
+        st.sidebar.button('Upload historical data',on_click=open_upload)
+    if page=='Pipeline':
+        try:
+            pages[page]()
+        except ValueError as error:
+            st.error(str(error))
+    else:
+        pages[page]()
 except requests.HTTPError as exc:
     if exc.response.status_code in (401,403,400) and '/auth/v1/' in exc.request.url:
         st.session_state.clear()
