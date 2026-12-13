@@ -54,8 +54,23 @@ def identity():
     return uid, rows[0]['role'] if rows else 'Suspended'
 
 
+@st.cache_data(ttl=120,show_spinner=False)
+def check_connection():
+    # Exercise each service without returning any private records to the UI.
+    api('/auth/v1/settings',token='')
+    for name in ['members','assets','publications']:
+        table(name,'select=id&limit=0')
+    api('/storage/v1/bucket/somalia-v4')
+    return True
+
+
 def authenticate():
     if 'token' not in st.session_state:
+        try:
+            check_connection()
+        except requests.RequestException:
+            st.error('The database connection needs attention. Contact the V4 administrator.')
+            st.stop()
         st.write('Sign in to explore monthly forecasts for Somali markets.')
         with st.form('login',clear_on_submit=True):
             email = st.text_input('Email')
@@ -65,6 +80,7 @@ def authenticate():
                              body={'email':email.strip(),'password':password})
                 st.session_state.token = result['access_token']
                 st.rerun()
+        st.caption('Connected to Supabase · Access by invitation only')
         st.stop()
     if st.sidebar.button('Sign out'):
         token = st.session_state.token
