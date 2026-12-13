@@ -21,12 +21,26 @@ def normalize(raw, kind):
     alias = {x.lower():x for x in cols}
     alias.update(priceflag='Flag', admin1='Region', admin2='District', usdprice='Price_USD')
     alias['price(usd)'] = 'Price_USD'
+    if kind in KINDS[1:4]:
+        alias.update(month='Date', available_date='AvailableDate')
+    if kind=='Rainfall':
+        alias['rainfall_mm']='Value'
     df.columns = [alias.get(c.strip().lower(), c.strip()) for c in df]
     require(df.columns.is_unique and len(df), 'Check duplicate columns or empty file.')
     for c in df:
         df[c] = df[c].str.strip()
     require('Date' in df, 'Include Date.')
     df = df[~df.Date.str.startswith('#')].copy()
+    inferred = False
+    if kind in KINDS[1:4]:
+        month = pd.to_datetime(df.Date,format='mixed',errors='coerce')
+        require(month.notna().all(), 'Month must include a year, e.g. 2025-01.')
+        df['Date'] = month.dt.strftime('%Y-%m-01')
+        if 'AvailableDate' not in df:
+            inferred = True
+            df['AvailableDate'] = (month + pd.offsets.MonthBegin(1)).dt.strftime('%Y-%m-%d')
+        if kind=='Rainfall' and 'Region' in df:
+            require(df.Region.ne('').all() or df.Region.eq('').all(), 'Check blank rainfall regions.')
     if kind == 'Prices':
         if 'Price_USD' in df:
             keep, numbers = ['Price_USD'], ['Price_USD']
@@ -92,6 +106,8 @@ def normalize(raw, kind):
                  ((df.Lower90>=0)&(df.Lower90<=df.Forecast)&(df.Forecast<=df.Upper90)&np.isfinite(df.Upper90))).all(),
                 'Invalid interval.')
         require(not df.duplicated(keys).any(), 'Duplicate forecast selection.')
+    if inferred:
+        df.attrs['inferred_availability'] = True
     if issues:
         df.attrs["issues"] = issues
     return df
