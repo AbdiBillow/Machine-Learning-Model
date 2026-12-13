@@ -19,7 +19,7 @@ def normalize(raw, kind):
     cols = KEY + EXT + ['Price_USD','Price','Currency','Rate','Value','Flag',
                         'Forecast','TargetDate','Horizon','Lower90','Upper90','UsedMethod']
     alias = {x.lower():x for x in cols}
-    alias.update(admin1='Region', admin2='District', usdprice='Price_USD')
+    alias.update(priceflag='Flag', admin1='Region', admin2='District', usdprice='Price_USD')
     alias['price(usd)'] = 'Price_USD'
     df.columns = [alias.get(c.strip().lower(), c.strip()) for c in df]
     require(df.columns.is_unique and len(df), 'Check duplicate columns or empty file.')
@@ -28,10 +28,6 @@ def normalize(raw, kind):
     require('Date' in df, 'Include Date.')
     df = df[~df.Date.str.startswith('#')].copy()
     if kind == 'Prices':
-        if 'Flag' in df:
-            df = df[~df.Flag.str.lower().isin(['forecast','projected','prediction','estimated','imputed'])]
-        if 'Commodity' in df:
-            df = df[df.Commodity.str.lower() != 'exchange rate']
         if 'Price_USD' in df:
             keep, numbers = ['Price_USD'], ['Price_USD']
         else:
@@ -52,6 +48,25 @@ def normalize(raw, kind):
         keys, keep, numbers = EXT, ['Value'], ['Value']
     missing = set(keys+keep)-set(df)
     require(not missing, 'Missing columns: '+', '.join(sorted(missing)))
+    issues = []
+    if kind == 'Prices':
+        reasons = pd.Series('',index=df.index,dtype=str)
+        def flag(mask, why):
+            reasons.loc[mask] += why+'; '
+        if 'Flag' in df:
+            flag(df.Flag.str.lower().isin(['forecast','projected','prediction','estimated','imputed']), 'Non-observed price')
+        flag(df.Commodity.str.lower().eq('exchange rate'), 'Exchange rate row')
+        for col in keys+keep:
+            flag(df[col].eq(''), 'Blank '+col)
+        flag(pd.to_datetime(df.Date,errors='coerce',format='mixed').isna(), 'Invalid date')
+        price = pd.to_numeric(df[numbers[0]],errors='coerce')
+        flag(~np.isfinite(price) | price.le(0), 'Invalid '+numbers[0])
+        bad = reasons.ne('')
+        issues = pd.DataFrame({'CSV row':df.index[bad]+2,'Reason':reasons[bad].str.rstrip('; '),
+                               'Market':df.loc[bad,'Market'],'Commodity':df.loc[bad,'Commodity']}).to_dict('records')
+        df = df.loc[~bad].copy()
+        require(len(df), 'No usable prices. '+str(reasons.value_counts().head(5).to_dict()))
+        df['Date'] = pd.to_datetime(df.Date,format='mixed').dt.strftime('%Y-%m-%d')
     df = df[keys+keep].copy()
     require(len(df), 'No eligible records.')
     for c in df:
@@ -77,6 +92,8 @@ def normalize(raw, kind):
                  ((df.Lower90>=0)&(df.Lower90<=df.Forecast)&(df.Forecast<=df.Upper90)&np.isfinite(df.Upper90))).all(),
                 'Invalid interval.')
         require(not df.duplicated(keys).any(), 'Duplicate forecast selection.')
+    if issues:
+        df.attrs["issues"] = issues
     return df
 
 
