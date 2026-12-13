@@ -1,4 +1,7 @@
-streamlit>=1.45,<2
-pandas>=2.2,<3
+streamlit>=1.48,<2
+pandas==2.2.3
 numpy>=1.26,<3
 requests>=2.32,<3
+scikit-learn==1.8.0
+xgboost-cpu==3.4.1
+joblib>=1.3
