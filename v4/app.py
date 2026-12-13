@@ -335,10 +335,19 @@ try:
         pages.update({'Pipeline':lambda:workspace((admin,uid,store,table),inventory,outlook),'Data & models':dashboard,'Upload':upload,'Access':access})
     page = st.sidebar.radio('Workspace',list(pages),key='Workspace')
     if role=='Admin':
-        def open_upload():
+        def open_upload(source):
             st.session_state['Workspace']='Pipeline'
             st.session_state['stage']='Upload'
-        st.sidebar.button('Upload historical data',on_click=open_upload)
+            st.session_state['update_source']=source
+        st.sidebar.button('Update historical data',type='primary',on_click=open_upload,args=('Historical WFP',))
+        st.sidebar.button('Upload external data',on_click=open_upload,args=('Rainfall',))
+        if page in ['Forecasts','Data & models','Pipeline']:
+            with st.container(border=True):
+                st.markdown('**Update datasets**')
+                history_col,external_col=st.columns(2)
+                history_col.button('Update historical data',key='update_history',type='primary',width='stretch',on_click=open_upload,args=('Historical WFP',))
+                external_col.button('Upload external data',key='update_external',width='stretch',on_click=open_upload,args=('Rainfall',))
+                st.caption('Append new months or correct earlier records. Original uploads stay archived.')
     if page=='Pipeline':
         try:
             pages[page]()
