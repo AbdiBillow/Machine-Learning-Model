@@ -1,0 +1,260 @@
+"""Streamlit Community Cloud entry point for Somalia V4."""
+import hashlib
+import uuid
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
+import requests
+import pandas as pd
+import streamlit as st
+from data_v4 import normalize, release, combine, KINDS, KEY
+
+st.set_page_config(page_title="Somalia | Market outlook",page_icon="🇸🇴",layout="wide")
+st.markdown("""<style>
+.block-container{max-width:1150px;padding-top:4rem}
+[data-testid="stMetric"]{background:#103d46;color:#fff;padding:1.25rem;border-radius:14px}
+[data-testid="stMetric"] *{color:white}
+</style>""",unsafe_allow_html=True)
+st.caption('SOMALIA   /   MARKET INTELLIGENCE                                      •   V4')
+st.title('Food price outlook')
+try:
+    URL = st.secrets['SUPABASE_URL'].rstrip('/')
+    PUBLIC = st.secrets['SUPABASE_ANON_KEY']
+    SERVICE = st.secrets['SUPABASE_SERVICE_ROLE_KEY']
+except (FileNotFoundError,KeyError):
+    st.info('The administrator is connecting secure storage. Forecasts are unavailable until setup is complete.')
+    st.stop()
+
+
+def api(path, method='GET', *, token=None, body=None, binary=None):
+    key = PUBLIC if token is not None else SERVICE
+    headers = {'apikey':key,'Authorization':'Bearer '+(token or key)}
+    if binary is not None:
+        headers['Content-Type']='application/octet-stream'
+    r = requests.request(method,URL+path,headers=headers,json=body,data=binary,timeout=60)
+    r.raise_for_status()
+    if path.startswith('/storage/'):
+        return r.content
+    return r.json() if r.content else None
+
+
+def table(name,query='',payload=None):
+    path = '/rest/v1/v4_'+name+'?'+query
+    if payload is not None:
+        return api(path,'POST',body=payload)
+    return api(path)
+
+
+def identity():
+    uid = str(uuid.UUID(api('/auth/v1/user',token=st.session_state.token)['id']))
+    rows = table('members','id=eq.'+uid)
+    return uid, rows[0]['role'] if rows else 'Suspended'
+
+
+def authenticate():
+    if 'token' not in st.session_state:
+        st.write('Sign in to explore monthly forecasts for Somali markets.')
+        with st.form('login',clear_on_submit=True):
+            email = st.text_input('Email')
+            password = st.text_input('Password',type='password')
+            if st.form_submit_button('Sign in',type='primary'):
+                result = api('/auth/v1/token?grant_type=password','POST',token='',
+                             body={'email':email.strip(),'password':password})
+                st.session_state.token = result['access_token']
+                st.rerun()
+        st.stop()
+    if st.sidebar.button('Sign out'):
+        token = st.session_state.token
+        st.session_state.clear()
+        try:
+            api('/auth/v1/logout?scope=local','POST',token=token)
+        except requests.RequestException:
+            pass
+        st.rerun()
+    uid, role = identity()
+    if role not in ['Admin','User']:
+        st.warning('Access is disabled. Contact your administrator.')
+        st.stop()
+    st.sidebar.caption(role+' account')
+    return uid, role
+
+
+def admin():
+    if identity()!=(uid,'Admin'):
+        st.stop()
+
+
+def store(key, data=None):
+    return api('/storage/v1/object/somalia-v4/'+key,'GET' if data is None else 'POST',binary=data)
+
+
+def active():
+    rows = table('publications','order=id.desc&limit=1')
+    return rows[0]['asset'] if rows else None
+
+
+def outlook():
+    current = active()
+    if not current:
+        st.info('No forecasts published yet. An administrator must publish a V4 model release.')
+        return
+    df = normalize(store(current+'.csv'),'Model release')
+    st.caption('USD per selected unit   •   Based on observations through '+pd.Timestamp(df.Date.iloc[0]).strftime('%B %Y'))
+    with st.container(border=True):
+        cols = st.columns(3)
+        for i,c in enumerate(['Commodity','Market','Unit','Region','District','PriceType']):
+            options = sorted(df[c].unique())
+            if i>=3 and len(options)==1:
+                continue
+            choice = cols[i%3].selectbox('Price type' if c=='PriceType' else c,options)
+            df = df[df[c]==choice]
+        month = st.selectbox('Forecast month',sorted(df.TargetDate.unique()),
+                             format_func=lambda v:pd.Timestamp(v).strftime('%B %Y'))
+    row = df[df.TargetDate==month].iloc[0]
+    a,b,c = st.columns(3)
+    a.metric('Forecast · USD / '+row.Unit,f'${row.Forecast:,.3f}')
+    b.metric('90% prediction interval',f'${row.Lower90:.3f} – ${row.Upper90:.3f}' if pd.notna(row.Lower90) else 'Unavailable')
+    c.metric('Months ahead',int(row.Horizon))
+    st.text(f'{row.Region} / {row.District} / {row.Market}  ·  {row.PriceType}  ·  {row.UsedMethod}')
+    st.subheader('Available monthly forecasts')
+    view = df.sort_values('TargetDate')[['TargetDate','Forecast','Lower90','Upper90','UsedMethod']]
+    st.dataframe(view,hide_index=True)
+    st.caption('Forecasts are estimates. Actual market prices may fall outside the interval.')
+
+
+def inventory():
+    rows = []
+    while True:
+        page = table('assets',f'order=created.asc,id.asc&offset={len(rows)}&limit=500')
+        if not page:
+            return rows
+        rows.extend(page)
+
+
+def upload():
+    kind = st.selectbox('Source',KINDS)
+    model = kind==KINDS[-1]
+    st.caption('Upload the complete V4 Colab ZIP.' if model else
+               'Use one observation per key. The latest row replaces matching records in the training export. Originals stay archived.')
+    file = st.file_uploader(kind,type=['zip' if model else 'csv'])
+    if not file:
+        return
+    data = file.getvalue()
+    if model:
+        df, manifest = release(data)
+        st.json(manifest,expanded=False)
+    else:
+        df = normalize(data,kind)
+    st.write(f'{len(df):,} eligible rows · {df.Date.min()} to {df.Date.max()}')
+    st.dataframe(df.head(10),hide_index=True)
+    if st.button('Archive validated upload',type='primary'):
+        admin()
+        key = str(uuid.uuid4())
+        store(key,data)
+        if model:
+            store(key+'.csv',df.to_csv(index=False).encode())
+        table('assets',payload=dict(id=key,kind=kind,name=file.name,rows=len(df),
+                                    digest=hashlib.sha256(data).hexdigest(),actor=uid))
+        st.success('Archived. Published forecasts are unchanged.')
+
+
+def dashboard():
+    assets = inventory()
+    current = active()
+    a,b,c = st.columns(3)
+    a.metric('Archived files',len(assets))
+    b.metric('Price rows uploaded',f"{sum(x['rows'] for x in assets if x['kind']=='Prices'):,}")
+    c.metric('Model versions',sum(x['kind']==KINDS[-1] for x in assets))
+    if not assets:
+        st.info('Start with an upload.')
+        return
+    st.dataframe(pd.DataFrame(assets[::-1]),hide_index=True)
+    lookup = {x['id']:x for x in assets[::-1]}
+    def label(k):
+        x = lookup[k]
+        return f"{x['kind']} · {x['name']} · {x['created'][:16]} · {k[:6]}"
+    st.write('Published model',label(current) if current else 'None')
+    chosen = st.selectbox('Archived file',list(lookup),format_func=label)
+    if st.checkbox('Retrieve original file'):
+        raw = store(chosen)
+        st.download_button('Download original',raw,file_name=lookup[chosen]['name'])
+        if lookup[chosen]['kind']==KINDS[-1]:
+            with ZipFile(BytesIO(raw)) as z:
+                if 'metrics_pairwise.csv' in z.namelist() and z.getinfo('metrics_pairwise.csv').file_size<5000000:
+                    st.dataframe(pd.read_csv(z.open('metrics_pairwise.csv')),hide_index=True)
+    if lookup[chosen]['kind']==KINDS[-1]:
+        preview = normalize(store(chosen+'.csv'),'Model release')
+        st.dataframe(preview.head(20),hide_index=True)
+        if chosen!=current and st.checkbox('I reviewed the forecast dates and model results'):
+            if st.button('Publish this version',type='primary'):
+                admin()
+                table('publications',payload=dict(asset=chosen,actor=uid))
+                st.rerun()
+    with st.expander('Publication history'):
+        st.dataframe(pd.DataFrame(table('publications','order=id.desc&limit=100')),hide_index=True)
+    st.subheader('Prepare Colab training data')
+    selected = st.multiselect('Include archived sources',[k for k,x in lookup.items() if x['kind']!=KINDS[-1]],
+                              default=[k for k,x in lookup.items() if x['kind']!=KINDS[-1]],format_func=label)
+    if st.button('Build training ZIP'):
+        output = BytesIO()
+        ext = []
+        with ZipFile(output,'w',ZIP_DEFLATED) as z:
+            for kind in KINDS[:-1]:
+                batch = [store(x['id']) for x in assets if x['kind']==kind and x['id'] in selected]
+                if not batch:
+                    continue
+                data = combine(kind,batch)
+                if kind in KINDS[1:4]:
+                    ext.append(pd.read_csv(BytesIO(data),keep_default_na=False))
+                else:
+                    z.writestr('prices.csv' if kind=='Prices' else 'fx.csv',data)
+            if ext:
+                z.writestr('external.csv',pd.concat(ext).to_csv(index=False))
+        st.download_button('Download training ZIP',output.getvalue(),'training.zip')
+
+
+def access():
+    users = api('/auth/v1/admin/users?page=1&per_page=1000')['users']
+    roles = {x['id']:x['role'] for x in table('members')}
+    accounts = {u['id']:u.get('email') or u['id'] for u in users}
+    st.dataframe(pd.DataFrame([dict(email=email,role=roles.get(k,'No access')) for k,email in accounts.items()]),hide_index=True)
+    with st.form('create',clear_on_submit=True):
+        email = st.text_input('New account email')
+        password = st.text_input('Initial password (12+ characters)',type='password')
+        if st.form_submit_button('Create verified user account'):
+            admin()
+            if len(password)<12 or '@' not in email:
+                st.error('Check email and password length.')
+                return
+            user = api('/auth/v1/admin/users','POST',body=dict(email=email.strip(),password=password,email_confirm=True))
+            table('members',payload=dict(id=user['id'],role='User'))
+            st.rerun()
+    others = [k for k in accounts if k!=uid]
+    if others:
+        target = st.selectbox('Manage account',others,format_func=accounts.get)
+        role = st.selectbox('New access level',['User','Suspended','Admin'],index=None)
+        if role and st.button('Apply access change'):
+            admin()
+            if target in roles:
+                api('/rest/v1/v4_members?id=eq.'+target,'PATCH',body={'role':role})
+            else:
+                table('members',payload=dict(id=target,role=role))
+            st.rerun()
+
+
+try:
+    uid, role = authenticate()
+    pages = {'Forecasts':outlook}
+    if role=='Admin':
+        pages.update({'Data & models':dashboard,'Upload':upload,'Access':access})
+    page = st.sidebar.radio('Workspace',list(pages))
+    pages[page]()
+except requests.HTTPError as exc:
+    if exc.response.status_code in (401,403,400) and '/auth/v1/' in exc.request.url:
+        st.session_state.clear()
+        st.error('Authentication failed. Check account details or sign in again.')
+    else:
+        st.error(f'Cloud request failed ({exc.response.status_code}). Check permissions, file limits and project setup.')
+except requests.RequestException:
+    st.error('Connection interrupted. Refresh the dashboard before retrying.')
+except (ValueError,BadZipFile,KeyError,TypeError,AttributeError):
+    st.error('Check file format, required fields and dates against the V4 upload guide.')
