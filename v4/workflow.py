@@ -113,7 +113,7 @@ def workspace(api,inventory,outlook):
         ids={a['id']:a for a in assets}
         label=lambda k:ids[k]['kind']+' · '+ids[k]['name']+' · '+ids[k]['created'][:16]
         selected=st.multiselect('Archived batches, oldest first',list(ids),default=list(ids),format_func=label)
-        st.caption('WFP local prices use screened same-market monthly rates. FX ranges are 12,000–60,000 SOS and 5,000–15,000 SLS, with currency consistency checks. Standalone national exchange-rate files remain available for Colab only.')
+        st.caption('WFP local prices use screened same-market monthly rates. FX ranges are 12,000–60,000 SOS and 5,000–15,000 SLS, with currency consistency checks. Standalone national exchange-rate files are excluded.')
         with st.expander('Screening and updates'):
             st.write('A matching rate must fall between half and twice the monthly currency median. Ambiguous SOS quotes in Borama, Burco and Hargeysa are excluded. Prices outside ¼–4 times the peer median are flagged for review. If fewer than five observations exist, the previous six observations supply the reference when at least three exist. These are screening assumptions and may flag real shocks.')
         if st.button('Preprocess data',type='primary',disabled=not selected):
@@ -198,3 +198,25 @@ def workspace(api,inventory,outlook):
                 api[0]()
                 api[3]('publications',payload=dict(asset=k,actor=api[1]))
                 st.success('Published. Open Forecasts to view this release.')
+
+
+def training_download(assets,selected,store):
+    from zipfile import ZipFile, ZIP_DEFLATED
+    use=[a for a in assets if a['id'] in selected and a['kind'] in SOURCES]
+    signature=tuple(a['id'] for a in use)
+    st.caption('Includes the same screened prices and external updates as Pipeline. For local prices, include the market exchange observations in the WFP file.')
+    if any(a['kind']=='Exchange rates' and a['id'] in selected for a in assets):
+        st.warning('National exchange-rate files are excluded. Screened USD prices already use local WFP rates.')
+    if st.button('Build training ZIP',disabled=not use):
+        st.session_state.pop('prepared_zip',None)
+        with st.spinner('Preparing screened prices and external observations…'):
+            d,e,_=prepare([(a['kind'],get_raw(a,store)) for a in use])
+            buffer=io.BytesIO()
+            with ZipFile(buffer,'w',ZIP_DEFLATED) as z:
+                z.writestr('prices.csv',d.to_csv(index=False))
+                if len(e):z.writestr('external.csv',e.to_csv(index=False))
+            st.session_state.prepared_zip=(signature,buffer.getvalue(),len(d),len(e))
+    ready=st.session_state.get('prepared_zip')
+    if ready and ready[0]==signature:
+        st.success(f'ZIP ready · {ready[2]:,} screened prices and {ready[3]:,} external observations. Download below.')
+        st.download_button('Download training ZIP',ready[1],'training.zip','application/zip',type='primary',on_click='ignore')
