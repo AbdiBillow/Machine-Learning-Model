@@ -291,22 +291,11 @@ def dashboard():
     st.subheader('Prepare Colab training data')
     selected = st.multiselect('Include archived sources',[k for k,x in lookup.items() if x['kind']!=KINDS[-1]],
                               default=[k for k,x in lookup.items() if x['kind']!=KINDS[-1]],format_func=label)
-    if st.button('Build training ZIP'):
-        output = BytesIO()
-        ext = []
-        with ZipFile(output,'w',ZIP_DEFLATED) as z:
-            for kind in KINDS[:-1]:
-                batch = [store(x['id']) for x in assets if x['kind']==kind and x['id'] in selected]
-                if not batch:
-                    continue
-                data = combine(kind,batch)
-                if kind in KINDS[1:4]:
-                    ext.append(pd.read_csv(BytesIO(data),keep_default_na=False))
-                else:
-                    z.writestr('prices.csv' if kind=='Prices' else 'fx.csv',data)
-            if ext:
-                z.writestr('external.csv',pd.concat(ext).to_csv(index=False))
-        st.download_button('Download training ZIP',output.getvalue(),'training.zip')
+    from workflow import training_download
+    try:
+        training_download(assets,selected,store)
+    except ValueError as error:
+        st.error(str(error))
 
 
 def access():
