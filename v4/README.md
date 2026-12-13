@@ -8,11 +8,11 @@ The Streamlit app serves published V4 forecasts. Training runs in the separate S
 
 1. Use a dedicated Supabase project. Run setup.sql once in SQL Editor. The three PostgreSQL tables hold access levels, the archive index and publication history. The private somalia-v4 bucket holds files. Keep all tables and objects closed to anonymous and authenticated clients. Disable public signup in Supabase Auth.
 2. In Authentication → Users create a confirmed administrator with a strong password. Copy the account UUID and run the commented insert at the bottom of setup.sql with that UUID. Never grant a role based only on an email address.
-3. In Streamlit Community Cloud choose branch streamlit-v4 and path v4/app.py. Leave the main branch deployment unchanged. Under the V4 app settings → Secrets enter the project URL and legacy JWT keys below. Never commit the values to GitHub. Restrict repository write access and Streamlit management to trusted administrators.
+3. In Streamlit Community Cloud choose branch streamlit-v4 and path v4/app.py. Leave the main branch deployment unchanged. Under the V4 app settings → Secrets enter the project URL and current project keys below. Never commit the values to GitHub. Restrict repository write access and Streamlit management to trusted administrators.
    
        SUPABASE_URL = "https://PROJECT_REF.supabase.co"
-       SUPABASE_ANON_KEY = "LEGACY_ANON_JWT"
-       SUPABASE_SERVICE_ROLE_KEY = "LEGACY_SERVICE_ROLE_JWT"
+       SUPABASE_ANON_KEY = "sb_publishable_..."
+       SUPABASE_SERVICE_ROLE_KEY = "sb_secret_..."
 
 4. Sign in and open Access. Create a User only after verifying the recipient and deliver the initial password securely. You can also assign an existing Supabase account, promote, demote or suspend another account. Suspension applies on the next server interaction. Manage password recovery in Supabase Auth. Sessions require a new login after token expiry.
 5. Test a separate User login. Confirm only Forecasts appears. Check that the selected USD result matches the same row in future_forecasts.csv.
