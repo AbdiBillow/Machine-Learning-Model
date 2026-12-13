@@ -174,6 +174,10 @@ def upload():
             except ValueError:
                 st.info('Export a UTF-8 CSV with a header row.')
             return
+        if df.attrs.get('inferred_availability'):
+            st.warning('No publication dates supplied. Training assumes availability on the first day of the next month. Supply AvailableDate for actual release dates.')
+        if kind=='Rainfall':
+            st.text(f'{df.Region.nunique()} region labels · Rainfall in mm · {df.Value.min():g} to {df.Value.max():g}')
         if kind=='Prices' and df.attrs.get('issues'):
             issues = pd.DataFrame(df.attrs['issues'])
             st.warning(f'{len(issues):,} rows excluded from training. The original CSV will be preserved.')
@@ -220,6 +224,15 @@ def dashboard():
     if st.checkbox('Retrieve original file'):
         raw = store(chosen)
         st.download_button('Download original',raw,file_name=lookup[chosen]['name'])
+        if lookup[chosen]['kind'] in KINDS[1:4]:
+            external = normalize(raw,lookup[chosen]['kind'])
+            if hashlib.sha256(raw).hexdigest()!=lookup[chosen]['digest']:
+                st.error('File integrity check failed.')
+                st.stop()
+            st.success(f'Original CSV verified · {len(external):,} rows · {external.Date.min()} to {external.Date.max()}')
+            if external.attrs.get('inferred_availability'):
+                st.caption('Assumed availability on the first day of the following month.')
+            st.dataframe(external.head(10),hide_index=True)
         if lookup[chosen]['kind']=='Prices':
             if hashlib.sha256(raw).hexdigest()!=lookup[chosen]['digest']:
                 st.error('File integrity check failed.')
