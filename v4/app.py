@@ -197,7 +197,7 @@ def upload():
             store(key+'.csv',df.to_csv(index=False).encode())
         table('assets',payload=dict(id=key,kind=kind,name=file.name,rows=len(df),
                                     digest=hashlib.sha256(data).hexdigest(),actor=uid))
-        st.success('Archived. Published forecasts are unchanged.')
+        st.rerun()
 
 
 def dashboard():
@@ -220,6 +220,18 @@ def dashboard():
     if st.checkbox('Retrieve original file'):
         raw = store(chosen)
         st.download_button('Download original',raw,file_name=lookup[chosen]['name'])
+        if lookup[chosen]['kind']=='Prices':
+            if hashlib.sha256(raw).hexdigest()!=lookup[chosen]['digest']:
+                st.error('File integrity check failed.')
+                st.stop()
+            st.success('Stored CSV verified against the original upload.')
+            prices = normalize(raw,'Prices')
+            report = pd.DataFrame(prices.attrs.get('issues',[]))
+            if not report.empty:
+                st.write('Excluded rows by reason')
+                for reason,count in report.Reason.value_counts().head(12).items():
+                    st.text(f'{count:,} · {reason}')
+                st.download_button('Download validation report',report.to_csv(index=False),'price_issues.csv')
         if lookup[chosen]['kind']==KINDS[-1]:
             with ZipFile(BytesIO(raw)) as z:
                 if 'metrics_pairwise.csv' in z.namelist() and z.getinfo('metrics_pairwise.csv').file_size<5000000:
