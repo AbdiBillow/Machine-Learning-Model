@@ -77,3 +77,10 @@ assert c.AvailableDate.tolist()==['2024-01-01','2024-02-01']*2
 export = normalize(combine('Conflict',[conflict,conflict]),'Conflict')
 assert export.pivot(index='Date',columns='Feature',values='Value').to_dict('list')=={'conflict_events':[3,4],'conflict_fatalities':[0,5]}
 print('Conflict round trip passed')
+world_wide = b'month,maize_usd_mt,rice_usd_mt\n2025-01,208.3,452\n2025-02,210,\n'
+world_long = b'month,commodity,price,unit\n2025-01,Rice,452,MT\n2025-01,Maize,208.3,MT\n'
+for sample,n in [(world_wide,3),(world_long,2)]:
+    world=normalize(combine('World prices',[sample,sample]),'World prices')
+    assert len(world)==n and world.Feature.nunique()==2
+    assert sorted(world[world.Date=='2025-01-01'].Value)==[208.3,452]
+print('World price series checks passed')
