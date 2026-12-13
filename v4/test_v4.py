@@ -34,6 +34,9 @@ def mock(method,url,**kwargs):
 with patch('requests.request',mock):
     a=AppTest.from_file('app.py')
     a.secrets.update(dict(SUPABASE_URL='https://example.org',SUPABASE_ANON_KEY='anon',SUPABASE_SERVICE_ROLE_KEY='service'))
+    role='User'
+    a.run()
+    assert not a.exception and a.button[0].label=='Sign in'
     a.session_state['token']='test'
     role='User'
     a.run()
