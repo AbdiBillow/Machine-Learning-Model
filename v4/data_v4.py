@@ -23,6 +23,8 @@ def normalize(raw, kind):
     alias['price(usd)'] = 'Price_USD'
     if kind in KINDS[1:4]:
         alias.update(month='Date', available_date='AvailableDate')
+    if kind=='World prices':
+        alias.update(world_price='Price',world_price_usd='Price_USD',indicator='Feature',series='Feature')
     if kind=='Conflict':
         alias.update(events='events',fatalities='fatalities')
     if kind=='Rainfall':
@@ -61,7 +63,26 @@ def normalize(raw, kind):
         for c in KEY[:3]:
             if c not in df:
                 df[c] = ''
-        if measures:
+        if kind=='World prices':
+            ids = [c for c in EXT if c!='Feature']
+            labels = [c for c in ['Commodity','Unit','Currency'] if c in df]
+            values = [c for c in df if c not in ids+labels+['Feature']]
+            require(values, 'Provide a monthly value or named commodity columns.')
+            if 'Feature' in df and len(values)==1 and not labels:
+                df = df.rename(columns={values[0]:'Value'})
+            else:
+                require('Feature' not in df,'Use either Feature and Value, or one price column per commodity.')
+                df = df.melt(id_vars=ids+labels,value_vars=values,var_name='Feature',value_name='_observed')
+                df = df.rename(columns={'_observed':'Value'})
+                for label in labels:
+                    require(df[label].ne('').all(),'Blank '+label)
+                    df['Feature'] += '_'+df[label]
+                df['Feature'] = 'world_'+df.Feature
+                measures = values
+            df = df[~df.Value.str.lower().isin(['','na','n/a','nan','..','...','null'])].copy()
+            require(len(df)>0, 'No observed world prices.')
+            require(not df.duplicated(EXT).any(),'Duplicate world price for the same series, date and release.')
+        elif measures:
             require('Value' not in df and 'Feature' not in df,'Use separate count columns or Feature and Value, not both.')
             df = df.melt(id_vars=[c for c in EXT if c!='Feature'],value_vars=measures,
                          var_name='Feature',value_name='Value')
